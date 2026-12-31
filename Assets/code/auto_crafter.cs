@@ -1,15 +1,29 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary> A building material that can automatically craft recipes via
 /// the item logistics system. Can also be used by hand. </summary>
-public class auto_crafter : building_material, IPlayerInteractable
+public class auto_crafter : building_material, IPlayerInteractable, IAddsToInspectionText
 {
     public float craft_time = 1f;
     public AudioClip custom_crafting_sound;
     public float custom_crafting_sound_volume = 1f;
     public List<GameObject> enable_when_crafting = new List<GameObject>();
+
+    //#######################//
+    // IAddsToInspectionText //
+    //#######################//
+
+    public string added_inspection_text()
+    {
+        if (recipies == null || chosen_recipe == null) return null;
+        if (chosen_recipe.value < 0 || chosen_recipe.value >= recipies.Length) return null;
+
+        string ing = recipies[chosen_recipe.value].ingredients_string();
+        if (string.IsNullOrEmpty(ing)) return null;
+        return "Accepts: " + ing;
+    }
 
     float crafting_time_left = -1f;
 

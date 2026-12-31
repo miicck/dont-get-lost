@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -17,14 +17,18 @@ public class recipe : MonoBehaviour, IRecipeInfo
         return ce;
     }
 
-    public string craft_string()
+    public string ingredients_string()
     {
+        if (ingredients.Length == 0) return "";
         string ret = "";
         foreach (var i in ingredients)
             ret += i.str() + " + ";
-        ret = ret.Substring(0, ret.Length - 2);
-        ret += "> " + item_product.product_quantities_list(products);
-        return ret;
+        return ret.Substring(0, ret.Length - 3);
+    }
+
+    public string craft_string()
+    {
+        return ingredients_string() + " > " + item_product.product_quantities_list(products);
     }
 
     public string recipe_book_string()

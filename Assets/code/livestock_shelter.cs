@@ -98,9 +98,20 @@ public class livestock_shelter : MonoBehaviour, INonBlueprintable, INonEquipable
 
     public string added_inspection_text()
     {
-        if (disabled_by_other_shelter)
-            return "Disabled (another livestock shelter in room)";
-        return connected_pasture + " squares of pasture";
+        string info = disabled_by_other_shelter
+            ? "Disabled (another livestock shelter in room)"
+            : connected_pasture + " squares of pasture";
+
+        // Show feed ingredients required by this shelter's recipe
+        var r = GetComponent<recipe>();
+        if (r != null)
+        {
+            string ing = r.ingredients_string();
+            if (!string.IsNullOrEmpty(ing))
+                info += "\nAccepts: " + ing;
+        }
+
+        return info;
     }
 
     class livestock_controller : ICharacterController
