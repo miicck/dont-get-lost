@@ -16,6 +16,17 @@ public class ore_sorting_station : character_interactable_options
     protected override string options_title => "Sorting recipes";
     protected override int options_count => 1;
 
+    //#######################//
+    // IAddsToInspectionText //
+    //#######################//
+
+    public override string added_inspection_text()
+    {
+        string base_text = base.added_inspection_text();
+        string accepts = "Accepts: mixed or sorted ore";
+        return string.IsNullOrEmpty(base_text) ? accepts : base_text + "\n" + accepts;
+    }
+
     protected override option get_option(int i)
     {
         if (i != 0)

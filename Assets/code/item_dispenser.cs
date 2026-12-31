@@ -1,14 +1,60 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
-public class item_dispenser : MonoBehaviour, IItemCollection
+public class item_dispenser : MonoBehaviour, IItemCollection, IAddsToInspectionText
 {
     public item_input input;
     public item_output overflow_output;
 
     public delegate bool item_accept_func(item i);
     public item_accept_func accept_item = (i) => true;
+
+    //#######################//
+    // IAddsToInspectionText //
+    //#######################//
+
+    static string cached_edible_food_list;
+
+    static string edible_food_list()
+    {
+        if (cached_edible_food_list == null)
+        {
+            List<string> names = new List<string>();
+            foreach (var i in Resources.LoadAll<item>("items"))
+                if (i.GetComponent<food>() != null)
+                    names.Add(i.display_name);
+            names.Sort();
+
+            // Wrap by line length so multi-word item names aren't split mid-name
+            const int MAX_LINE_LEN = 36;
+            List<string> lines = new List<string>();
+            string current = "";
+            foreach (var n in names)
+            {
+                if (current.Length == 0)
+                    current = n;
+                else if (current.Length + 2 + n.Length <= MAX_LINE_LEN)
+                    current += ", " + n;
+                else
+                {
+                    lines.Add(current + ",");
+                    current = n;
+                }
+            }
+            if (current.Length > 0) lines.Add(current);
+            cached_edible_food_list = string.Join("\n  ", lines);
+        }
+        return cached_edible_food_list;
+    }
+
+    public string added_inspection_text()
+    {
+        // Food dispensers (e.g. pantries) only accept edible food items
+        if (GetComponentInParent<food_dipsenser>() != null)
+            return "Accepts edible food:\n  " + edible_food_list();
+        return "Accepts: any item";
+    }
 
     item_locator[] locators;
 

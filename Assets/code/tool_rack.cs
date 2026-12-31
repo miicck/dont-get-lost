@@ -8,6 +8,17 @@ public class tool_rack : character_walk_to_interactable
     public item_output output;
     public List<Transform> slots;
 
+    //#######################//
+    // IAddsToInspectionText //
+    //#######################//
+
+    public override string added_inspection_text()
+    {
+        string base_text = base.added_inspection_text();
+        string accepts = "Accepts: tools";
+        return string.IsNullOrEmpty(base_text) ? accepts : base_text + "\n" + accepts;
+    }
+
     Vector3 input_point => input.output_point;
     Vector3 output_point => output.input_point(input.output_point);
 

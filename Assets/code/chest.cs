@@ -1,11 +1,21 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary> Stores items / is accesible to the player. </summary>
-public class chest : building_with_inventory, IPlayerInteractable
+public class chest : building_with_inventory, IPlayerInteractable, IAddsToInspectionText
 {
     public item_input automatic_input;
+
+    //#######################//
+    // IAddsToInspectionText //
+    //#######################//
+
+    public string added_inspection_text()
+    {
+        if (automatic_input == null) return null;
+        return "Accepts: any item";
+    }
 
     public string chest_inventory_prefab = "inventories/chest";
     protected override string inventory_prefab()
