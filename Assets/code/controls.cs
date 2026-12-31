@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -271,6 +271,7 @@ public static class controls
         TOGGLE_HELP_BOOK,
         TOGGLE_DEBUG_INFO,
         TOGGLE_CONTROL_DEBUG_INFO,
+        TOGGLE_TARGET_HIGHLIGHT,
         INCREASE_RENDER_RANGE,
         DECREASE_RENDER_RANGE,
         CHANGE_PIVOT,
@@ -357,6 +358,7 @@ public static class controls
             [BIND.TOGGLE_HELP_BOOK] = new key_control(KeyCode.H),
             [BIND.TOGGLE_DEBUG_INFO] = new key_control(KeyCode.F3),
             [BIND.TOGGLE_CONTROL_DEBUG_INFO] = new key_control(KeyCode.F4),
+            [BIND.TOGGLE_TARGET_HIGHLIGHT] = new key_control(KeyCode.F5),
             [BIND.INCREASE_RENDER_RANGE] = new key_control(KeyCode.Equals),
             [BIND.DECREASE_RENDER_RANGE] = new key_control(KeyCode.Minus),
             [BIND.CHANGE_PIVOT] = new axis_control("Mouse ScrollWheel"),
