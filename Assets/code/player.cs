@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using System.Linq;
@@ -118,11 +118,16 @@ public class player : networked_player, INotPathBlocking, ICanEquipArmour,
         add_interactions();
         interactions.continue_underway(this);
 
-        // Run mouse text (authority client only)
-        if (interactions.underway_count == 0 && has_authority)
+        // Run mouse text and target highlight (authority client only)
+        if (has_authority)
         {
-            var ct = utils.raycast_for_closest<ICursorText>(camera_ray(), out RaycastHit hit);
-            game.cursor_text = ct?.cursor_text();
+            target_highlight.update_for_player(this);
+
+            if (interactions.underway_count == 0)
+            {
+                var ct = utils.raycast_for_closest<ICursorText>(camera_ray(), out RaycastHit hit);
+                game.cursor_text = ct?.cursor_text();
+            }
         }
     }
 
