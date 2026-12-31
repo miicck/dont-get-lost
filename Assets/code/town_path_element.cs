@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using System.Linq;
@@ -203,7 +203,13 @@ public class town_path_element : MonoBehaviour, IAddsToInspectionText, INonLogis
     public Vector3 out_of_town_direction { get; private set; }
     town_bounds bounded_group;
 
-    public string added_inspection_text() => "Group " + group + " room " + room;
+    public string added_inspection_text()
+    {
+        string info = "Group " + group + " room " + room;
+        if (registered && !attacker_entrypoint.has_valid_entrypoint(group))
+            info += "\nNot connected to an entrypoint";
+        return info;
+    }
 
     //##############//
     // STATIC STUFF //

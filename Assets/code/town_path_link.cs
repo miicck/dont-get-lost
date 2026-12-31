@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -69,6 +69,56 @@ public class town_path_link : MonoBehaviour, IEnumerable<town_path_link>, INonLo
 
     GameObject display;
     bool display_update_required = false;
+    bool displayed_connected_to_entrypoint = false;
+
+    static Material _yellow_material;
+    static Material yellow_material
+    {
+        get
+        {
+            if (_yellow_material == null)
+            {
+                // Clone the green link material and tint it yellow so no extra asset is required
+                _yellow_material = new Material(Resources.Load<Material>("materials/green"));
+                _yellow_material.color = Color.yellow;
+                if (_yellow_material.HasProperty("_BaseColor"))
+                    _yellow_material.SetColor("_BaseColor", Color.yellow);
+                if (_yellow_material.HasProperty("_UnlitColor"))
+                    _yellow_material.SetColor("_UnlitColor", Color.yellow);
+            }
+            return _yellow_material;
+        }
+    }
+
+    bool connected_to_entrypoint
+    {
+        get
+        {
+            var pe = path_element;
+            if (pe == null) return false;
+            return attacker_entrypoint.has_valid_entrypoint(pe.group);
+        }
+    }
+
+    void update_display_color()
+    {
+        if (display == null) return;
+
+        displayed_connected_to_entrypoint = connected_to_entrypoint;
+
+        // Red = unlinked, Green = linked & connected to entrypoint, Yellow = linked but no entrypoint
+        Material mat;
+        if (linked_to.Count == 0)
+            mat = Resources.Load<Material>("materials/red");
+        else if (displayed_connected_to_entrypoint)
+            mat = Resources.Load<Material>("materials/green");
+        else
+            mat = yellow_material;
+
+        // Apply to both the link point and its connecting bars
+        foreach (var r in display.GetComponentsInChildren<Renderer>())
+            r.material = mat;
+    }
 
     public void update_display()
     {
@@ -99,20 +149,20 @@ public class town_path_link : MonoBehaviour, IEnumerable<town_path_link>, INonLo
             link.transform.SetParent(display.transform);
         }
 
-        // Make the display red or green depending on if it's linked to anything
-        display.GetComponent<Renderer>().material =
-            linked_to.Count > 0 ?
-            Resources.Load<Material>("materials/green") :
-            Resources.Load<Material>("materials/red");
+        update_display_color();
 
-        // Sstate depends on if drawing is enabled
+        // State depends on if drawing is enabled
         display.SetActive(town_path_element.draw_links);
     }
 
     public bool display_enabled
     {
         get => display != null && display.activeInHierarchy;
-        set => display?.SetActive(value);
+        set
+        {
+            if (value) update_display_color();
+            display?.SetActive(value);
+        }
     }
 
     //#################//
@@ -122,6 +172,9 @@ public class town_path_link : MonoBehaviour, IEnumerable<town_path_link>, INonLo
     private void Update()
     {
         if (display_update_required) update_display();
+        else if (display_enabled && linked_to.Count > 0 &&
+                 displayed_connected_to_entrypoint != connected_to_entrypoint)
+            update_display_color();
     }
 
     private void OnDrawGizmosSelected()
