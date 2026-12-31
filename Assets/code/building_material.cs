@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -535,12 +535,13 @@ public class building_material : item, IPlayerInteractable
             {
                 var snap = bm.closest_snap_point(camera_ray, raycast_distance);
 
-                // Get the rotation that is maximally alligned with the player
-                // but still snapped to the snap point axes
-                var alligned_rot = Quaternion.LookRotation(
-                    utils.find_to_min(snap.snap_directions_45(), (a) => -Vector3.Dot(a, player.transform.forward)),
-                    utils.find_to_min(snap.snap_directions_45(), (a) => -Vector3.Dot(a, player.transform.up))
-                    );
+                // Align to the snapped building's 90-degree axes (closest to the player's
+                // orientation) so new pieces inherit the target grid instead of snapping at 45°
+                var dirs = snap.snap_directions_90();
+                Vector3 up = utils.find_to_min(dirs, (a) => -Vector3.Dot(a, player.transform.up));
+                Vector3 forward = utils.find_to_min(dirs, (a) =>
+                    Mathf.Abs(Vector3.Dot(a, up)) > 0.5f ? float.MaxValue : -Vector3.Dot(a, player.transform.forward));
+                var alligned_rot = Quaternion.LookRotation(forward, up);
 
                 blueprint = blueprint.create(equipped.name, snap.transform.position, alligned_rot);
             }
