@@ -569,6 +569,19 @@ public class attacker_entrypoint : MonoBehaviour, INonEquipable, INonBlueprintab
         return ret;
     }
 
+    /// <summary> Returns true if the given path group has at least one complete entrypoint. </summary>
+    public static bool has_valid_entrypoint(int group)
+    {
+        if (entrypoints == null || group < 0) return false;
+        foreach (var e in entrypoints)
+        {
+            if (e == null || e.element == null) continue;
+            if (e.element.group != group) continue;
+            if (e.path_complete) return true;
+        }
+        return false;
+    }
+
     public static void initialize()
     {
         entrypoints = new HashSet<attacker_entrypoint>();
