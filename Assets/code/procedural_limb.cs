@@ -104,35 +104,30 @@ public static class procedural_limb
         float fore_lo_m = 0.88f + m * 0.22f;
         float wrist_m   = 0.93f + m * 0.13f;
 
-        // 18 anatomical rings: single smooth elongated ellipsoid deltoid cap centered on shoulder (p0)
-        // -> sculpted bicep/tricep peaks -> tight crisp elbow hinge -> brachioradialis forearm -> oval wrist!
+        // 13 streamlined anatomical rings: compact shoulder ball -> sculpted bicep/tricep peaks
+        // -> tight crisp 3-ring elbow hinge -> brachioradialis forearm -> oval wrist!
         float dr = r * deltoid_m;
         float ell_r = dr * Mathf.Clamp(procedural_body.tuning.r1_mult, 0.50f, 2.00f);
-        float ell_h = ell_r * 0.96f; // Clean compact shoulder ball (never pokes up through the shirt like an egg!)
-        float bicep_peak  = r * (0.02f + m * 0.44f); // Forward (+fwd) bicep belly peak around u=0.54
-        float tricep_peak = r * (0.02f + m * 0.36f); // Backward (-fwd) tricep horseshoe peak around u=0.38
-        var rings = new List<ring_spec>(18)
+        float ell_h = ell_r * 0.96f;
+        float bicep_peak  = r * (0.02f + m * 0.44f);
+        float tricep_peak = r * (0.02f + m * 0.36f);
+        var rings = new List<ring_spec>(13)
         {
-            // Smooth elongated ellipsoid deltoid (replaces Orange/Magenta/Purple overlapping rings!)
-            make_ring(p0 + s_up * (ell_h * 0.76f),   s_right, s_fwd, 0.56f * ell_r,         0.58f * ell_r,         0f,                  0f,                  0, 1.00f, 0, 0.00f),
-            make_ring(p0 + s_up * (ell_h * 0.44f),   s_right, s_fwd, 0.88f * ell_r,         0.91f * ell_r,         0f,                  0f,                  0, 1.00f, 0, 0.00f),
-            make_ring(p0 + s_up * (ell_h * 0.06f),   s_right, s_fwd, 1.02f * ell_r,         1.05f * ell_r,         0f,                  0f,                  0, 1.00f, 0, 0.00f),
-            make_ring(p0 - s_up * (ell_h * 0.38f),   s_right, s_fwd, 0.99f * ell_r,         1.03f * ell_r,         0f,                  0f,                  0, 1.00f, 0, 0.00f),
-            make_ring(Vector3.Lerp(p0, p1, 0.24f),   s_right, s_fwd, 0.97f * r * bicep_m,   1.01f * r * bicep_m,   tricep_peak * 0.25f, -bicep_peak * 0.10f, 0, 1.00f, 0, 0.00f),
-            make_ring(Vector3.Lerp(p0, p1, 0.38f),   s_right, s_fwd, 1.03f * r * bicep_m,   1.08f * r * bicep_m,   tricep_peak * 0.95f, -bicep_peak * 0.55f, 0, 1.00f, 0, 0.00f),
-            make_ring(Vector3.Lerp(p0, p1, 0.54f),   s_right, s_fwd, 1.06f * r * bicep_m,   1.12f * r * bicep_m,   tricep_peak * 0.70f, -bicep_peak * 1.00f, 0, 1.00f, 0, 0.00f),
-            make_ring(Vector3.Lerp(p0, p1, 0.72f),   s_right, s_fwd, 0.96f * r * elbow_m,   1.02f * r * elbow_m,   tricep_peak * 0.15f, -bicep_peak * 0.38f, 0, 1.00f, 0, 0.00f),
-            make_ring(Vector3.Lerp(p0, p1, 0.88f),   s_right, s_fwd, 0.91f * r * elbow_m,   0.93f * r * elbow_m,   0.03f * r,           0f,                  0, 1.00f, 0, 0.00f),
+            make_ring(p0 + s_up * (ell_h * 0.68f),   s_right, s_fwd, 0.66f * ell_r,         0.68f * ell_r,         0f,                  0f,                  0, 1.00f, 0, 0.00f),
+            make_ring(p0 + s_up * (ell_h * 0.14f),   s_right, s_fwd, 1.01f * ell_r,         1.04f * ell_r,         0f,                  0f,                  0, 1.00f, 0, 0.00f),
+            make_ring(Vector3.Lerp(p0, p1, 0.22f),   s_right, s_fwd, 0.97f * r * bicep_m,   1.01f * r * bicep_m,   tricep_peak * 0.25f, -bicep_peak * 0.10f, 0, 1.00f, 0, 0.00f),
+            make_ring(Vector3.Lerp(p0, p1, 0.40f),   s_right, s_fwd, 1.03f * r * bicep_m,   1.09f * r * bicep_m,   tricep_peak * 0.95f, -bicep_peak * 0.60f, 0, 1.00f, 0, 0.00f),
+            make_ring(Vector3.Lerp(p0, p1, 0.58f),   s_right, s_fwd, 1.04f * r * bicep_m,   1.10f * r * bicep_m,   tricep_peak * 0.55f, -bicep_peak * 0.95f, 0, 1.00f, 0, 0.00f),
+            make_ring(Vector3.Lerp(p0, p1, 0.86f),   s_right, s_fwd, 0.91f * r * elbow_m,   0.94f * r * elbow_m,   0.03f * r,           0f,                  0, 1.00f, 0, 0.00f),
 
-            // Tight, crisp elbow hinge (sharp inner crease + defined bony back-of-elbow tip, NOT a rubber noodle)
+            // Tight, crisp elbow hinge (sharp inner crease + defined bony back-of-elbow tip)
             make_ring(Vector3.Lerp(p0, p1, 0.95f),   Vector3.Slerp(s_right, j_right, 0.35f), Vector3.Slerp(s_fwd, j_fwd, 0.35f), 0.91f * r * elbow_m, 0.93f * r * elbow_m, 0.10f * r, 0.06f * r, 0, 0.70f, 1, 0.30f),
             make_ring(p1,                            j_right, j_fwd, 0.91f * r * elbow_m, 0.93f * r * elbow_m, 0.24f * r, 0.15f * r, 1, 1.00f, 1, 0.00f),
             make_ring(Vector3.Lerp(p1, p2, 0.06f),   Vector3.Slerp(j_right, e_right, 0.65f), Vector3.Slerp(j_fwd, e_fwd, 0.65f), 0.93f * r * elbow_m, 0.97f * r * elbow_m, 0.10f * r, 0.06f * r, 1, 0.30f, 2, 0.70f),
 
-            // Rigid straight forearm shaft: strong upper brachioradialis bulge tapering crisply into oval wrist
-            make_ring(Vector3.Lerp(p1, p2, 0.18f),   e_right, e_fwd, 1.02f * r * fore_hi_m, 1.09f * r * fore_hi_m, 0.02f * r, -bicep_peak * 0.26f, 2, 1.00f, 2, 0.00f),
-            make_ring(Vector3.Lerp(p1, p2, 0.48f),   e_right, e_fwd, 0.85f * r * fore_lo_m, 0.93f * r * fore_lo_m, 0f,        0f,        2, 1.00f, 2, 0.00f),
-            make_ring(Vector3.Lerp(p1, p2, 0.78f),   e_right, e_fwd, 0.67f * r * wrist_m,   0.78f * r * wrist_m,   0f,        0f,        2, 1.00f, 2, 0.00f),
+            // Rigid straight forearm shaft tapering crisply into oval wrist
+            make_ring(Vector3.Lerp(p1, p2, 0.20f),   e_right, e_fwd, 1.01f * r * fore_hi_m, 1.08f * r * fore_hi_m, 0.02f * r, -bicep_peak * 0.26f, 2, 1.00f, 2, 0.00f),
+            make_ring(Vector3.Lerp(p1, p2, 0.55f),   e_right, e_fwd, 0.80f * r * fore_lo_m, 0.89f * r * fore_lo_m, 0f,        0f,        2, 1.00f, 2, 0.00f),
             make_ring(Vector3.LerpUnclamped(p1, p2, 1.02f), e_right, e_fwd, 0.56f * r * wrist_m, 0.69f * r * wrist_m, 0f,     0f,        2, 1.00f, 2, 0.00f)
         };
 
@@ -193,7 +188,7 @@ public static class procedural_limb
         bool color_ell = procedural_body.debug_color_sections;
         for (int ri = 0; ri < ring_count - 1; ++ri)
         {
-            var dst = (color_ell && ri < 4) ? tris_ell : tris_arm;
+            var dst = (color_ell && ri < 2) ? tris_ell : tris_arm;
             int r0 = ri * SIDES;
             int r1 = (ri + 1) * SIDES;
             for (int k = 0; k < SIDES; ++k)
@@ -320,26 +315,22 @@ public static class procedural_limb
         float ankle_m = 0.98f + m * 0.12f;
         float calf_bulge = r * (0.08f + m * 0.17f);
 
-        // Full continuous bare-skin leg starting smoothly inside the nude pelvis/upper thigh (u=0.14)
-        // -> sculpted thigh -> crisp corrective knee -> athletic calf -> smooth ankle -> rounded foot!
-        var rings = new List<ring_spec>(13)
+        // 10 streamlined bare-skin leg rings: upper thigh -> crisp 3-ring knee -> sculpted calf -> smooth ankle -> foot
+        var rings = new List<ring_spec>(10)
         {
             make_ring(Vector3.Lerp(p0, p1, 0.14f),   h_right, h_fwd, 0.84f * r * thigh_m, 0.86f * r * thigh_m, 0f,        0f,        0, 1.00f, 0, 0.00f),
-            make_ring(Vector3.Lerp(p0, p1, 0.28f),   h_right, h_fwd, 0.98f * r * thigh_m, 1.02f * r * thigh_m, 0f,        0f,        0, 1.00f, 0, 0.00f),
-            make_ring(Vector3.Lerp(p0, p1, 0.54f),   h_right, h_fwd, 0.93f * r * thigh_m, 0.97f * r * thigh_m, 0f,        0f,        0, 1.00f, 0, 0.00f),
-            make_ring(Vector3.Lerp(p0, p1, 0.74f),   h_right, h_fwd, 0.89f * r * knee_m,  0.93f * r * knee_m,  0f,        0f,        0, 1.00f, 0, 0.00f),
-            make_ring(Vector3.Lerp(p0, p1, 0.88f),   h_right, h_fwd, 0.87f * r * knee_m,  0.89f * r * knee_m,  0f,        0f,        0, 1.00f, 0, 0.00f),
+            make_ring(Vector3.Lerp(p0, p1, 0.34f),   h_right, h_fwd, 0.97f * r * thigh_m, 1.01f * r * thigh_m, 0f,        0f,        0, 1.00f, 0, 0.00f),
+            make_ring(Vector3.Lerp(p0, p1, 0.84f),   h_right, h_fwd, 0.88f * r * knee_m,  0.90f * r * knee_m,  0f,        0f,        0, 1.00f, 0, 0.00f),
 
             // Tight, crisp knee hinge (kneecap on +forward, crease on -forward)
             make_ring(Vector3.Lerp(p0, p1, 0.94f),   Vector3.Slerp(h_right, j_right, 0.35f), Vector3.Slerp(h_fwd, j_fwd, 0.35f), 0.86f * r * knee_m, 0.88f * r * knee_m, 0.08f * r, 0.05f * r, 0, 0.70f, 1, 0.30f),
             make_ring(p1,                            j_right, j_fwd, 0.85f * r * knee_m, 0.88f * r * knee_m, 0.17f * r, 0.13f * r, 1, 1.00f, 1, 0.00f),
             make_ring(Vector3.Lerp(p1, p2, 0.07f),   Vector3.Slerp(j_right, k_right, 0.65f), Vector3.Slerp(j_fwd, k_fwd, 0.65f), 0.84f * r * knee_m, 0.88f * r * knee_m, 0.06f * r, 0.05f * r, 1, 0.30f, 2, 0.70f),
 
-            // Rigid shin shaft: sculpted calf bulge on back (-forward) tapering crisply down to smooth ankle
-            make_ring(Vector3.Lerp(p1, p2, 0.24f),   k_right, k_fwd, 0.84f * r * calf_m,  0.89f * r * calf_m,  -calf_bulge,        0f, 2, 1.00f, 2, 0.00f),
-            make_ring(Vector3.Lerp(p1, p2, 0.48f),   k_right, k_fwd, 0.75f * r * calf_m,  0.81f * r * calf_m,  -calf_bulge * 0.5f, 0f, 2, 1.00f, 2, 0.00f),
-            make_ring(Vector3.Lerp(p1, p2, 0.78f),   k_right, k_fwd, 0.61f * r * ankle_m, 0.67f * r * ankle_m, 0f,                 0f, 2, 1.00f, 2, 0.00f),
-            // Smooth ankle hinge blending knee (bone 2) -> ankle (bone 3) so crouching never exposes a sharp heel block!
+            // Rigid shin shaft: sculpted calf bulge tapering crisply down to smooth ankle
+            make_ring(Vector3.Lerp(p1, p2, 0.28f),   k_right, k_fwd, 0.83f * r * calf_m,  0.88f * r * calf_m,  -calf_bulge,        0f, 2, 1.00f, 2, 0.00f),
+            make_ring(Vector3.Lerp(p1, p2, 0.76f),   k_right, k_fwd, 0.62f * r * ankle_m, 0.68f * r * ankle_m, 0f,                 0f, 2, 1.00f, 2, 0.00f),
+            // Smooth ankle hinge blending knee (bone 2) -> ankle (bone 3)
             make_ring(p2,                            k_right, k_fwd, 0.57f * r * ankle_m, 0.66f * r * ankle_m, 0f,                 0f, 2, 0.50f, 3, 0.50f),
             make_ring(Vector3.Lerp(p2, p_sole, 0.45f), k_right, k_fwd, 0.56f * r * ankle_m, 0.68f * r * ankle_m, 0f,               0f, 3, 1.00f, 3, 0.00f)
         };
@@ -380,44 +371,9 @@ public static class procedural_limb
         if (skin_mat != null) leg_smr.sharedMaterial = skin_mat;
         leg_go.AddComponent<skin>();
 
-        // Separate skinned shorts sleeve sitting cleanly over the upper thigh (hem clearly above the raised knee!)
+        // Shorts are built as one continuous welded overlay in procedural_body
         shorts_smr = null;
         shorts_mesh = null;
-        if (shorts_mat != null)
-        {
-            var s_rings = new List<ring_spec>(5)
-            {
-                // Extend slightly higher into the upside-down-triangle pelvis so shorts blend smoothly into hips
-                make_ring(p0 + h_up * (0.55f * r),     h_right, h_fwd, 0.82f * r * thigh_m, 0.84f * r * thigh_m, 0f, 0f, 0, 1f, 0, 0f),
-                make_ring(p0 + h_up * (0.14f * r),     h_right, h_fwd, 1.15f * r * thigh_m, 1.18f * r * thigh_m, 0f, 0f, 0, 1f, 0, 0f),
-                make_ring(Vector3.Lerp(p0, p1, 0.36f), h_right, h_fwd, 1.13f * r * thigh_m, 1.17f * r * thigh_m, 0f, 0f, 0, 1f, 0, 0f),
-                make_ring(Vector3.Lerp(p0, p1, 0.72f), h_right, h_fwd, 1.04f * r * knee_m,  1.08f * r * knee_m,  0f, 0f, 0, 1f, 0, 0f),
-                // Crisp tucked cloth hem closing cleanly back to thigh skin right above the knee
-                make_ring(Vector3.Lerp(p0, p1, 0.75f), h_right, h_fwd, 0.91f * r * knee_m,  0.95f * r * knee_m,  0f, 0f, 0, 1f, 0, 0f)
-            };
-
-            shorts_mesh = build_tube_mesh_from_rings(
-                "procedural_shorts_sleeve", s_rings, SIDES,
-                p0 + h_up * (0.62f * r), 0,
-                Vector3.Lerp(p0, p1, 0.74f), 0,
-                knee_style_bulge: false);
-            shorts_mesh.bindposes = bind_poses;
-            shorts_mesh.RecalculateBounds();
-
-            var shorts_go = new GameObject("procedural_shorts_mesh");
-            shorts_go.transform.SetParent(leg_root, false);
-            shorts_go.layer = leg_root.gameObject.layer;
-
-            shorts_smr = shorts_go.AddComponent<SkinnedMeshRenderer>();
-            shorts_smr.sharedMesh = shorts_mesh;
-            shorts_smr.bones = new Transform[] { hip, knee_joint, knee };
-            shorts_smr.rootBone = hip;
-            shorts_smr.quality = SkinQuality.Bone2;
-            shorts_smr.updateWhenOffscreen = false;
-            shorts_smr.localBounds = leg_smr.localBounds;
-            shorts_smr.sharedMaterial = shorts_mat;
-        }
-
         return leg_mesh;
     }
 
@@ -525,15 +481,15 @@ public static class procedural_limb
     /// arched instep, tapered toe box) directly into the skinned leg mesh under the ankle bone. </summary>
     static void append_smooth_foot(Mesh leg_mesh, Vector3 ankle_local, Vector3 sole_local, float ankle_r, int bone_idx)
     {
-        const int SIDES = 8;
+        const int SIDES = 6;
         float sole_y = sole_local.y;
         float foot_h = Mathf.Max(ankle_local.y - sole_y, ankle_r * 0.85f);
 
-        // 6 longitudinal slices along +Z (from rounded back heel -> ankle -> instep -> ball -> toes -> tip)
-        float[] z_offs = { -0.82f * ankle_r, -0.35f * ankle_r, 0.35f * ankle_r, 1.30f * ankle_r, 2.15f * ankle_r, 2.62f * ankle_r };
-        float[] half_w = {  0.52f * ankle_r,  0.70f * ankle_r, 0.74f * ankle_r, 0.80f * ankle_r, 0.72f * ankle_r, 0.42f * ankle_r };
-        float[] top_h  = {  0.68f * foot_h,   1.08f * foot_h,  1.06f * foot_h,  0.74f * foot_h,  0.56f * foot_h,  0.34f * foot_h  };
-        float[] bot_lift = { 0.14f * foot_h,  0.00f,           0.00f,           0.00f,           0.02f * foot_h,  0.08f * foot_h  };
+        // 5 longitudinal slices along +Z (rounded back heel -> ankle -> ball -> toes -> tip)
+        float[] z_offs   = { -0.82f * ankle_r, -0.10f * ankle_r, 1.15f * ankle_r, 2.10f * ankle_r, 2.62f * ankle_r };
+        float[] half_w   = {  0.52f * ankle_r,  0.72f * ankle_r, 0.80f * ankle_r, 0.72f * ankle_r, 0.42f * ankle_r };
+        float[] top_h    = {  0.68f * foot_h,   1.08f * foot_h,  0.76f * foot_h,  0.56f * foot_h,  0.34f * foot_h  };
+        float[] bot_lift = {  0.14f * foot_h,   0.00f,           0.00f,           0.02f * foot_h,  0.08f * foot_h  };
 
         var verts = new List<Vector3>(leg_mesh.vertices);
         var uvs = new List<Vector2>(leg_mesh.uv);

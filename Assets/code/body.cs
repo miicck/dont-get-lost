@@ -50,9 +50,6 @@ public class body : MonoBehaviour
     bool proc_body_landmarks_captured = false;
     leg cached_left_leg, cached_right_leg;
     Vector3 bind_head;
-    Transform[] sleeve_joints;
-    Quaternion[] tpose_rel_sh_rot;
-    bool has_tpose_bind = false;
     Material cached_skin_mat;
     Material cached_shirt_mat;
     Material cached_pants_mat;
@@ -193,29 +190,6 @@ public class body : MonoBehaviour
     {
         if (is_settler_body && !proc_body_built)
             try_init_procedural_body();
-
-        sync_sleeve_joints();
-    }
-
-    void sync_sleeve_joints()
-    {
-        if (sleeve_joints == null || arms == null || transform == null) return;
-        for (int i = 0; i < arms.Length && i < sleeve_joints.Length; ++i)
-        {
-            if (arms[i] == null || arms[i].shoulder == null || sleeve_joints[i] == null) continue;
-            sleeve_joints[i].position = arms[i].shoulder.position;
-            if (has_tpose_bind && tpose_rel_sh_rot != null && i < tpose_rel_sh_rot.Length)
-            {
-                // Half-angle relative to T-Pose bind (only +-45 deg max in Idle & Arms Up -> ZERO 180-deg flip or pinch!)
-                Quaternion r_tpose = transform.rotation * tpose_rel_sh_rot[i];
-                Quaternion delta = Quaternion.Inverse(r_tpose) * arms[i].shoulder.rotation;
-                sleeve_joints[i].rotation = r_tpose * Quaternion.Slerp(Quaternion.identity, delta, 0.5f);
-            }
-            else
-            {
-                sleeve_joints[i].rotation = Quaternion.Slerp(transform.rotation, arms[i].shoulder.rotation, 0.5f);
-            }
-        }
     }
 
     void try_init_procedural_body()
@@ -283,30 +257,14 @@ public class body : MonoBehaviour
         var head_skin = head != null ? head.GetComponentInChildren<skin>() : character.GetComponentInChildren<skin>();
         if (head_skin != null) cached_skin_tint = head_skin.color;
 
-        // Create corrective half-angle shoulder sleeve joints
-        sleeve_joints = new Transform[arms.Length];
-        tpose_rel_sh_rot = new Quaternion[arms.Length];
-        for (int i = 0; i < arms.Length; ++i)
-        {
-            sleeve_joints[i] = new GameObject("shoulder_sleeve_joint_" + i).transform;
-            sleeve_joints[i].SetParent(transform, false);
-            tpose_rel_sh_rot[i] = Quaternion.identity;
-        }
-
         build_or_replace_procedural_body(shirt_tint, pants_tint);
     }
 
     void destroy_procedural_body_objects()
     {
         if (proc_body.nude_body_go != null) Destroy(proc_body.nude_body_go);
-        if (proc_body.deltoid_bridge_gos != null)
-            for (int i = 0; i < proc_body.deltoid_bridge_gos.Count; ++i)
-                if (proc_body.deltoid_bridge_gos[i] != null) Destroy(proc_body.deltoid_bridge_gos[i]);
         if (proc_body.torso_go != null) Destroy(proc_body.torso_go);
         if (proc_body.shorts_go != null) Destroy(proc_body.shorts_go);
-        if (proc_body.sleeve_gos != null)
-            for (int i = 0; i < proc_body.sleeve_gos.Count; ++i)
-                if (proc_body.sleeve_gos[i] != null) Destroy(proc_body.sleeve_gos[i]);
         if (proc_body.meshes != null)
             for (int i = 0; i < proc_body.meshes.Count; ++i)
                 if (proc_body.meshes[i] != null) Destroy(proc_body.meshes[i]);
@@ -320,12 +278,8 @@ public class body : MonoBehaviour
         var st = character != null ? character.GetComponent<settler>() : null;
         if (st != null)
         {
-            if (st.top_underclothes != null)
-            {
-                if (proc_body.torso_renderer != null) st.top_underclothes.Remove(proc_body.torso_renderer);
-                if (proc_body.sleeve_renderers != null)
-                    foreach (var sr in proc_body.sleeve_renderers) st.top_underclothes.Remove(sr);
-            }
+            if (st.top_underclothes != null && proc_body.torso_renderer != null)
+                st.top_underclothes.Remove(proc_body.torso_renderer);
             if (st.bottom_underclothes != null && proc_body.shorts_renderer != null)
                 st.bottom_underclothes.Remove(proc_body.shorts_renderer);
         }
@@ -355,33 +309,8 @@ public class body : MonoBehaviour
         cached_left_leg.snap_to_rest_for_bind();
         cached_right_leg.snap_to_rest_for_bind();
 
-        // Put arms into the live-tunable A/T-Pose angle (default 45 deg) for welded shoulder bindposes
+        // Read LIVE shoulder positions (reflects dynamic Muscle shoulder widening & height!)
         Vector3 r_axis = character.right;
-        Vector3 u_axis = character.up;
-        float bind_rad = Mathf.Clamp(procedural_body.tuning.bind_angle_deg, 5f, 95f) * Mathf.Deg2Rad;
-        float sin_b = Mathf.Sin(bind_rad);
-        float cos_b = Mathf.Cos(bind_rad);
-        for (int i = 0; i < arms.Length; ++i)
-        {
-            var a = arms[i];
-            if (a == null || a.shoulder == null || a.elbow == null) continue;
-            float side = Vector3.Dot(a.shoulder.position - character.position, r_axis) >= 0f ? 1f : -1f;
-            Vector3 cur_down = a.elbow.position - a.shoulder.position;
-            float blen = cur_down.magnitude;
-            if (blen > 1e-4f)
-            {
-                Vector3 target_apose = (r_axis * (side * sin_b) - u_axis * cos_b).normalized;
-                Quaternion apose_delta = Quaternion.FromToRotation(cur_down / blen, target_apose);
-                a.shoulder.rotation = apose_delta * a.shoulder.rotation;
-                a.elbow.position = a.shoulder.position + target_apose * blen;
-            }
-            if (tpose_rel_sh_rot != null && i < tpose_rel_sh_rot.Length)
-                tpose_rel_sh_rot[i] = Quaternion.Inverse(transform.rotation) * a.shoulder.rotation;
-        }
-        has_tpose_bind = true;
-        sync_sleeve_joints();
-
-        // Read LIVE shoulder positions (reflects dynamic Muscle/Fat shoulder widening & height!)
         Transform l_sh = null, r_sh = null;
         foreach (var a in arms)
         {
@@ -411,50 +340,33 @@ public class body : MonoBehaviour
             r_sh.position,
             transform.TransformPoint(bind_head),
             arms,
-            sleeve_joints,
             shorts_world_r,
             bp,
             cached_skin_mat,
             cached_shirt_mat,
             cached_pants_mat);
 
-        // Sync nude base body & deltoid bridge skin tint + single-creation clothing overlay visibility
-        if (!procedural_body.debug_color_sections)
+        // Sync nude base body skin tint & single-creation clothing overlay visibility
+        if (!procedural_body.debug_color_sections && proc_body.nude_body_go != null)
         {
             var head_skin = head != null ? head.GetComponentInChildren<skin>() : null;
             Color skin_c = head_skin != null ? head_skin.color : (cached_skin_tint ?? new Color(0.82f, 0.62f, 0.48f));
-            if (proc_body.nude_body_go != null)
-            {
-                var body_skin = proc_body.nude_body_go.GetComponent<skin>();
-                if (body_skin != null) body_skin.color = skin_c;
-            }
-            if (proc_body.deltoid_bridge_gos != null)
-                for (int i = 0; i < proc_body.deltoid_bridge_gos.Count; ++i)
-                {
-                    var br_skin = proc_body.deltoid_bridge_gos[i] != null ? proc_body.deltoid_bridge_gos[i].GetComponent<skin>() : null;
-                    if (br_skin != null) br_skin.color = skin_c;
-                }
+            var body_skin = proc_body.nude_body_go.GetComponent<skin>();
+            if (body_skin != null) body_skin.color = skin_c;
         }
         apply_clothes_visibility();
 
         // Register procedural renderers into settler.top_underclothes / bottom_underclothes & apply tints
         if (st != null)
         {
-            if (st.top_underclothes != null)
-            {
-                if (proc_body.torso_renderer != null) st.top_underclothes.Add(proc_body.torso_renderer);
-                foreach (var sr in proc_body.sleeve_renderers) st.top_underclothes.Add(sr);
-            }
+            if (st.top_underclothes != null && proc_body.torso_renderer != null)
+                st.top_underclothes.Add(proc_body.torso_renderer);
             if (st.bottom_underclothes != null && proc_body.shorts_renderer != null)
                 st.bottom_underclothes.Add(proc_body.shorts_renderer);
         }
 
-        if (shirt_tint.HasValue)
-        {
-            if (proc_body.torso_renderer != null) utils.set_color(proc_body.torso_renderer.material, shirt_tint.Value);
-            foreach (var sr in proc_body.sleeve_renderers)
-                if (sr != null) utils.set_color(sr.material, shirt_tint.Value);
-        }
+        if (shirt_tint.HasValue && proc_body.torso_renderer != null)
+            utils.set_color(proc_body.torso_renderer.material, shirt_tint.Value);
         if (pants_tint.HasValue && proc_body.shorts_renderer != null)
             utils.set_color(proc_body.shorts_renderer.material, pants_tint.Value);
 
@@ -471,16 +383,15 @@ public class body : MonoBehaviour
         }
         cached_left_leg.restore_pose(saved_left_leg);
         cached_right_leg.restore_pose(saved_right_leg);
-        sync_sleeve_joints();
     }
 
     void apply_clothes_visibility()
     {
         if (proc_body.torso_go != null) proc_body.torso_go.SetActive(show_shirt);
         if (proc_body.shorts_go != null) proc_body.shorts_go.SetActive(show_pants);
-        if (proc_body.sleeve_gos != null)
-            for (int i = 0; i < proc_body.sleeve_gos.Count; ++i)
-                if (proc_body.sleeve_gos[i] != null) proc_body.sleeve_gos[i].SetActive(show_shirt);
+        // Cull the covered bare-skin base body when fully clothed (saves 1 SkinnedMeshRenderer & ~412 tris per settler!)
+        if (proc_body.nude_body_go != null)
+            proc_body.nude_body_go.SetActive(!(show_shirt && show_pants) || procedural_body.debug_color_sections);
     }
 
     /// <summary> Toggle single-creation Shirt / Pants overlays ON or OFF over the nude base body. </summary>

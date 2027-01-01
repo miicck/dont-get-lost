@@ -121,7 +121,7 @@ public class npc_sandbox : MonoBehaviour
     float hand_cup = 0.22f;
     bool show_labels = true;
     bool show_arms = true;
-    bool show_shoulder_tuner = true;
+    bool show_shoulder_tuner = false;
     Vector2 shoulder_tuner_scroll = Vector2.zero;
     float shoulder_copy_flash = 0f;
 
