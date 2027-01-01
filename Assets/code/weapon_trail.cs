@@ -22,6 +22,8 @@ public class weapon_trail : MonoBehaviour
     public float trail_lifetime = 0.095f;
     public Color trail_color = new Color(0.95f, 0.98f, 1.0f, 0.44f);
     public bool emitting = false;
+    public bool is_fist_trail = false;
+    public bool is_left_hand = false;
 
     static Texture2D _trail_tex;
     static Material _base_trail_mat;
@@ -161,11 +163,38 @@ public class weapon_trail : MonoBehaviour
         return wt;
     }
 
-    public static void set_emitting_on(character c, bool active)
+    /// <summary> Ensures subtle, very light air-whoosh trails are attached to both hands for unarmed punches. </summary>
+    public static void ensure_fist_trails(character c)
     {
         if (c == null) return;
+        foreach (var a in c.GetComponentsInChildren<arm>())
+        {
+            if (a.hand == null) continue;
+            var wt = a.hand.GetComponent<weapon_trail>();
+            if (wt != null) continue;
+
+            bool is_left = Vector3.Dot(a.transform.position - c.transform.position, c.transform.right) < 0f;
+            wt = a.hand.gameObject.AddComponent<weapon_trail>();
+            wt.is_fist_trail = true;
+            wt.is_left_hand = is_left;
+            wt.local_base = new Vector3(0f, -0.02f, -0.045f);
+            wt.local_tip = new Vector3(0f, -0.105f, 0.045f);
+            wt.trail_color = new Color(0.95f, 0.97f, 1.0f, 0.22f);
+            wt.trail_lifetime = 0.075f;
+        }
+    }
+
+    public static void set_emitting_on(character c, bool active, bool unarmed = false, bool use_left_arm = false)
+    {
+        if (c == null) return;
+        if (active && unarmed) ensure_fist_trails(c);
         foreach (var wt in c.GetComponentsInChildren<weapon_trail>())
-            wt.emitting = active;
+        {
+            if (wt.is_fist_trail)
+                wt.emitting = active && unarmed && (wt.is_left_hand == use_left_arm);
+            else
+                wt.emitting = active && !unarmed;
+        }
     }
 
     public static void clear_on(character c)
@@ -245,7 +274,8 @@ public class weapon_trail : MonoBehaviour
         if (impact_boost > 0f)
         {
             impact_boost = Mathf.Max(0f, impact_boost - Time.deltaTime * 8f);
-            Color boosted = Color.Lerp(trail_color, new Color(1f, 0.96f, 0.82f, Mathf.Min(1f, trail_color.a + 0.25f)), impact_boost);
+            float alpha_boost = is_fist_trail ? 0.10f : 0.25f;
+            Color boosted = Color.Lerp(trail_color, new Color(1f, 0.96f, 0.82f, Mathf.Min(1f, trail_color.a + alpha_boost)), impact_boost);
             set_mat_color(trail_mat, boosted);
         }
 

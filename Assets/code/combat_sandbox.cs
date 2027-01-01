@@ -65,7 +65,16 @@ public class combat_sandbox : MonoBehaviour
     melee_fight.COMBAT_STANCE selected_stance = melee_fight.COMBAT_STANCE.SWORD;
     melee_fight.ATTACK_HEIGHT selected_height = melee_fight.ATTACK_HEIGHT.MEDIUM;
 
-    enum MODEL_POSE
+    public enum SANDBOX_MODE
+    {
+        PICKER,
+        NPC_SANDBOX,
+        COMBAT_SANDBOX
+    }
+    SANDBOX_MODE current_mode = SANDBOX_MODE.PICKER;
+    npc_sandbox npc_mode;
+
+    public enum MODEL_POSE
     {
         NONE,
         T_POSE,
@@ -78,7 +87,7 @@ public class combat_sandbox : MonoBehaviour
     MODEL_POSE active_model_pose = MODEL_POSE.NONE;
     GameObject world_xyz_gizmo;
     List<GameObject> hand_axis_markers = new List<GameObject>();
-    class smooth_hand_mesh
+    public class smooth_hand_mesh
     {
         public Mesh mesh;
         public Vector3[] work_verts;
@@ -171,10 +180,78 @@ public class combat_sandbox : MonoBehaviour
         // Create physical 3D XYZ axis tripod on the corner of the grass map + 3-section Target Hit-Zone Box
         create_world_xyz_gizmo();
         create_hit_zone_boxes();
+        if (hit_zone_root != null) hit_zone_root.SetActive(false);
 
-        // Start with the NPC standing alone in normal mode
-        spawn_settler();
-        refresh_hit_zone_boxes();
+        // Attach companion NPC Model Sandbox controller; start on the 2-mode Picker screen
+        npc_mode = GetComponent<npc_sandbox>();
+        if (npc_mode == null) npc_mode = gameObject.AddComponent<npc_sandbox>();
+        npc_mode.init(this);
+        current_mode = SANDBOX_MODE.PICKER;
+    }
+
+    public bool show_xyz_gizmo_flag => show_xyz_gizmo;
+
+    public void toggle_xyz_gizmo()
+    {
+        show_xyz_gizmo = !show_xyz_gizmo;
+        if (world_xyz_gizmo != null) world_xyz_gizmo.SetActive(show_xyz_gizmo);
+    }
+
+    public void set_camera_view(float yaw, float pitch, float distance, Vector3 pan)
+    {
+        camera_yaw = yaw;
+        camera_pitch = pitch;
+        camera_distance = Mathf.Clamp(distance, 1.2f, 18f);
+        camera_pan_offset = pan;
+    }
+
+    public void switch_mode(SANDBOX_MODE next)
+    {
+        if (current_mode == next) return;
+
+        // Cleanly deactivate previous mode
+        if (current_mode == SANDBOX_MODE.COMBAT_SANDBOX)
+        {
+            if (full_battle_active) stop_full_battle();
+            weapon_trail.clear_on(settler_char);
+            if (settler_char != null) settler_char.gameObject.SetActive(false);
+            if (enemy_char != null) enemy_char.gameObject.SetActive(false);
+            if (hit_zone_root != null) hit_zone_root.SetActive(false);
+        }
+        else if (current_mode == SANDBOX_MODE.NPC_SANDBOX)
+        {
+            if (npc_mode != null) npc_mode.exit_mode();
+        }
+
+        current_mode = next;
+        Time.timeScale = 1f;
+
+        if (current_mode == SANDBOX_MODE.NPC_SANDBOX)
+        {
+            if (npc_mode != null) npc_mode.enter_mode();
+        }
+        else if (current_mode == SANDBOX_MODE.COMBAT_SANDBOX)
+        {
+            if (settler_char == null)
+                spawn_settler();
+            else
+                settler_char.gameObject.SetActive(true);
+            if (enemy_char != null) enemy_char.gameObject.SetActive(true);
+            refresh_hit_zone_boxes();
+            set_camera_view(yaw: 0f, pitch: 16f, distance: 3.2f, pan: Vector3.zero);
+        }
+    }
+
+    public void draw_mode_switcher_bar()
+    {
+        GUILayout.BeginHorizontal();
+        bool in_npc = current_mode == SANDBOX_MODE.NPC_SANDBOX;
+        bool in_combat = current_mode == SANDBOX_MODE.COMBAT_SANDBOX;
+        if (GUILayout.Button(in_npc ? "[NPC Sandbox]" : "NPC Sandbox", GUILayout.Height(24)))
+            switch_mode(SANDBOX_MODE.NPC_SANDBOX);
+        if (GUILayout.Button(in_combat ? "[Combat Sandbox]" : "Combat Sandbox", GUILayout.Height(24)))
+            switch_mode(SANDBOX_MODE.COMBAT_SANDBOX);
+        GUILayout.EndHorizontal();
     }
 
     Material make_unlit_color_mat(Color c)
@@ -320,8 +397,8 @@ public class combat_sandbox : MonoBehaviour
             case melee_fight.ATTACK_TYPE.SWORD_HORIZONTAL_SLASH: return Vector3.left;
             case melee_fight.ATTACK_TYPE.SWORD_STAB: return Vector3.forward;
             case melee_fight.ATTACK_TYPE.AXE_OVERHEAD_CLEAVE: return Vector3.down;
-            case melee_fight.ATTACK_TYPE.AXE_WIDE_SWEEP: return Vector3.left;
-            case melee_fight.ATTACK_TYPE.AXE_HOOK_BASH: return new Vector3(0.75f, -0.45f, 0.25f).normalized;
+            case melee_fight.ATTACK_TYPE.AXE_RIGHT_SWEEP: return Vector3.left;
+            case melee_fight.ATTACK_TYPE.AXE_LEFT_SWEEP: return new Vector3(0.75f, -0.45f, 0.25f).normalized;
             case melee_fight.ATTACK_TYPE.FISTS_LEFT_JAB: return Vector3.forward;
             case melee_fight.ATTACK_TYPE.FISTS_RIGHT_CROSS: return Vector3.forward;
             case melee_fight.ATTACK_TYPE.FISTS_RIGHT_HOOK: return Vector3.left;
@@ -643,13 +720,40 @@ public class combat_sandbox : MonoBehaviour
         }
     }
 
-    /// <summary> Smoothly cups/grips each hand independently from 0.0 (completely flat open hand)
-    /// to 1.0 (full O-shaped cup centered on the forearm line, with the 2-segment thumb meeting the fingertips). </summary>
-    void update_hand_grip(float right_grip, float left_grip)
+    /// <summary> Attaches single continuous smooth low-poly procedural hands to every arm on a character,
+    /// scaled cleanly to height_scale and tinted with skin_col. </summary>
+    public static void attach_smooth_hands_to(
+        character c, Material base_skin_mat, Color skin_col, float height_scale, List<smooth_hand_mesh> out_hands)
     {
-        for (int h = 0; h < smooth_hands.Count; ++h)
+        if (c == null || out_hands == null) return;
+        foreach (var a in c.GetComponentsInChildren<arm>())
         {
-            var sh = smooth_hands[h];
+            if (a.hand == null) continue;
+            bool is_right = Vector3.Dot(a.transform.position - c.transform.position, c.transform.right) > 0f;
+            float palm_sign = is_right ? -1f : 1f;
+
+            var sh = build_smooth_hand_mesh(palm_sign, is_right);
+            out_hands.Add(sh);
+
+            var hand_go = new GameObject("hand_smooth_lowpoly");
+            hand_go.transform.position = a.hand.position;
+            hand_go.transform.rotation = a.hand.rotation;
+            hand_go.transform.localScale = Vector3.one * height_scale;
+            hand_go.AddComponent<MeshFilter>().sharedMesh = sh.mesh;
+            var mr = hand_go.AddComponent<MeshRenderer>();
+            if (base_skin_mat != null) mr.sharedMaterial = base_skin_mat;
+            utils.set_color(mr.material, skin_col);
+            hand_go.AddComponent<skin>();
+            hand_go.transform.SetParent(a.hand, worldPositionStays: true);
+        }
+    }
+
+    public static void update_smooth_hands_list(List<smooth_hand_mesh> hands, float right_grip, float left_grip)
+    {
+        if (hands == null) return;
+        for (int h = 0; h < hands.Count; ++h)
+        {
+            var sh = hands[h];
             if (sh.mesh == null) continue;
 
             float g = Mathf.Clamp01(sh.is_right ? right_grip : left_grip);
@@ -661,6 +765,13 @@ public class combat_sandbox : MonoBehaviour
             sh.mesh.RecalculateNormals();
             sh.mesh.RecalculateBounds();
         }
+    }
+
+    /// <summary> Smoothly cups/grips each hand independently from 0.0 (completely flat open hand)
+    /// to 1.0 (full O-shaped cup centered on the forearm line, with the 2-segment thumb meeting the fingertips). </summary>
+    void update_hand_grip(float right_grip, float left_grip)
+    {
+        update_smooth_hands_list(smooth_hands, right_grip, left_grip);
     }
 
     void reset_weapon_transforms()
@@ -871,7 +982,7 @@ public class combat_sandbox : MonoBehaviour
         if (killing_blow)
         {
             full_battle_finished = true;
-            if (held_weapon_trail != null) held_weapon_trail.emitting = false;
+            weapon_trail.set_emitting_on(settler_char, false);
             string winner = attacker_is_settler
                 ? "SETTLER WINS!"
                 : ((string.IsNullOrEmpty(attacker.display_name) ? enemy_options[selected_enemy_index] : attacker.display_name).ToUpperInvariant() + " WINS!");
@@ -894,16 +1005,68 @@ public class combat_sandbox : MonoBehaviour
         string wname = weapon_options[selected_weapon_index];
         weapon_prefab = wname == "none" ? null : Resources.Load<melee_weapon>("items/" + wname);
         selected_stance = melee_fight.stance_for_weapon(weapon_prefab);
+        sync_attack_to_stance();
         clear_stance_text_buffers();
         attach_weapon();
+    }
+
+    void select_stance_and_weapon(melee_fight.COMBAT_STANCE stance)
+    {
+        selected_stance = stance;
+
+        if (stance == melee_fight.COMBAT_STANCE.FISTS)
+        {
+            int none_idx = weapon_options.IndexOf("none");
+            selected_weapon_index = none_idx >= 0 ? none_idx : 0;
+            weapon_prefab = null;
+        }
+        else if (melee_fight.stance_for_weapon(weapon_prefab) != stance)
+        {
+            string preferred = stance == melee_fight.COMBAT_STANCE.AXE ? "iron_axe" : "iron_sword";
+            int picked = weapon_options.IndexOf(preferred);
+            if (picked < 0)
+            {
+                for (int i = 0; i < weapon_options.Count; ++i)
+                {
+                    if (weapon_options[i] == "none") continue;
+                    var mw = Resources.Load<melee_weapon>("items/" + weapon_options[i]);
+                    if (melee_fight.stance_for_weapon(mw) == stance)
+                    {
+                        picked = i;
+                        break;
+                    }
+                }
+            }
+            if (picked >= 0)
+            {
+                selected_weapon_index = picked;
+                weapon_prefab = Resources.Load<melee_weapon>("items/" + weapon_options[picked]);
+            }
+        }
+
+        sync_attack_to_stance();
+        clear_stance_text_buffers();
+        attach_weapon();
+    }
+
+    void sync_attack_to_stance()
+    {
+        var attacks = melee_fight.attacks_for_stance(selected_stance);
+        if (attacks.Length > 0 && System.Array.IndexOf(attacks, active_single_attack) < 0)
+        {
+            active_single_attack = attacks[0];
+            editing_kp_index = -1;
+            scrub_mode = false;
+            playing_single_attack = false;
+        }
     }
 
     void clear_stance_text_buffers()
     {
         string[] keys =
         {
-            "st_rx", "st_ry", "st_rz", "st_rebend", "st_reout", "st_rwx", "st_rwy", "st_rwz", "st_rgrip",
-            "st_lx", "st_ly", "st_lz", "st_lebend", "st_leout", "st_lwx", "st_lwy", "st_lwz", "st_lgrip",
+            "st_rx", "st_ry", "st_rz", "st_rebend", "st_reout", "st_rebf", "st_rwx", "st_rwy", "st_rwz", "st_rgrip",
+            "st_lx", "st_ly", "st_lz", "st_lebend", "st_leout", "st_lebf", "st_lwx", "st_lwy", "st_lwz", "st_lgrip",
             "st_yaw"
         };
         foreach (var k in keys) text_buffers.Remove(k);
@@ -983,7 +1146,7 @@ public class combat_sandbox : MonoBehaviour
         scrub_mode = false;
         editing_kp_index = -1;
         playing_single_attack = true;
-        if (held_weapon_trail != null) held_weapon_trail.clear();
+        weapon_trail.clear_on(settler_char);
         refresh_hit_zone_boxes();
     }
 
@@ -1004,7 +1167,7 @@ public class combat_sandbox : MonoBehaviour
 
         // Clear numeric buffers so sliders refresh cleanly to this keypoint's values
         text_buffers.Remove("kp_hx"); text_buffers.Remove("kp_hy"); text_buffers.Remove("kp_hz");
-        text_buffers.Remove("kp_ebend"); text_buffers.Remove("kp_eout");
+        text_buffers.Remove("kp_ebend"); text_buffers.Remove("kp_eout"); text_buffers.Remove("kp_ebf");
         text_buffers.Remove("kp_wx"); text_buffers.Remove("kp_wy"); text_buffers.Remove("kp_wz");
         text_buffers.Remove("kp_tw"); text_buffers.Remove("phase_scrub");
     }
@@ -1149,7 +1312,7 @@ public class combat_sandbox : MonoBehaviour
         melee_fight.play_guard_stance(c, selected_stance);
     }
 
-    void apply_model_pose(character c, MODEL_POSE pose)
+    public void apply_model_pose(character c, MODEL_POSE pose)
     {
         if (c == null || pose == MODEL_POSE.NONE) return;
 
@@ -1282,7 +1445,9 @@ public class combat_sandbox : MonoBehaviour
     bool mouse_over_panel()
     {
         Vector2 gui_mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
-        return panel_rect.Contains(gui_mouse);
+        if (panel_rect.Contains(gui_mouse)) return true;
+        if (npc_mode != null && npc_mode.is_mouse_over_extra_panel(gui_mouse)) return true;
+        return false;
     }
 
     void update_camera_orbit()
@@ -1290,7 +1455,7 @@ public class combat_sandbox : MonoBehaviour
         var cam = Camera.main;
         if (cam == null) return;
 
-        if (!mouse_over_panel())
+        if (current_mode != SANDBOX_MODE.PICKER && !mouse_over_panel())
         {
             if (Input.GetMouseButton(0) || Input.GetMouseButton(1))
             {
@@ -1300,11 +1465,11 @@ public class combat_sandbox : MonoBehaviour
 
             float scroll = Input.GetAxis("Mouse ScrollWheel");
             if (Mathf.Abs(scroll) > 1e-4f)
-                camera_distance = Mathf.Clamp(camera_distance - scroll * 3f, 1.2f, 10f);
+                camera_distance = Mathf.Clamp(camera_distance - scroll * 3f, 1.2f, 18f);
         }
 
         // WASD panning (plus Q/E vertical) when not typing inside a numeric text box
-        if (GUIUtility.keyboardControl == 0)
+        if (current_mode != SANDBOX_MODE.PICKER && GUIUtility.keyboardControl == 0)
         {
             Vector3 cam_fw = cam.transform.forward;
             cam_fw.y = 0f;
@@ -1326,9 +1491,10 @@ public class combat_sandbox : MonoBehaviour
         }
 
         // Orbit pivot centers on the NPC when solo, or midpoint when enemy is present, plus WASD pan
-        Vector3 pivot = (enemy_char != null
+        Vector3 base_pivot = (current_mode == SANDBOX_MODE.COMBAT_SANDBOX && enemy_char != null)
             ? Vector3.Lerp(settler_home, enemy_home, 0.5f)
-            : settler_home) + Vector3.up * 1.0f + camera_pan_offset;
+            : (current_mode == SANDBOX_MODE.COMBAT_SANDBOX ? settler_home : Vector3.zero);
+        Vector3 pivot = base_pivot + Vector3.up * 1.0f + camera_pan_offset;
         Quaternion rot = Quaternion.Euler(camera_pitch, camera_yaw, 0f);
         cam.transform.position = pivot - rot * Vector3.forward * camera_distance;
         cam.transform.LookAt(pivot);
@@ -1336,9 +1502,10 @@ public class combat_sandbox : MonoBehaviour
 
     void Update()
     {
-        Time.timeScale = time_scale;
+        Time.timeScale = current_mode == SANDBOX_MODE.COMBAT_SANDBOX ? time_scale : 1f;
         update_camera_orbit();
 
+        if (current_mode != SANDBOX_MODE.COMBAT_SANDBOX) return;
         if (settler_char == null) return;
 
         // Rebuild weapon mesh if scale slider or drawn/sheathed state changed
@@ -1390,7 +1557,7 @@ public class combat_sandbox : MonoBehaviour
 
             if (full_battle_finished || enemy_char == null)
             {
-                if (held_weapon_trail != null) held_weapon_trail.emitting = false;
+                weapon_trail.set_emitting_on(settler_char, false);
                 if (settler_hp > 0 && settler_char != null)
                     pose_combat_guard(settler_char);
                 if (enemy_hp > 0 && enemy_char != null)
@@ -1416,7 +1583,7 @@ public class combat_sandbox : MonoBehaviour
                 if (pause_settler > 0f)
                 {
                     pause_settler -= dt;
-                    if (held_weapon_trail != null) held_weapon_trail.emitting = false;
+                    weapon_trail.set_emitting_on(settler_char, false);
                     pose_combat_guard(settler_char);
                 }
                 else
@@ -1446,8 +1613,8 @@ public class combat_sandbox : MonoBehaviour
                         hit_settler = false;
                         swing_settler++;
                     }
-                    if (held_weapon_trail != null)
-                        held_weapon_trail.emitting = !full_battle_finished && show_weapon_trail && phase_settler >= release_s - 0.03f && phase_settler <= follow_s + 0.07f;
+                    bool s_trail_on = !full_battle_finished && show_weapon_trail && phase_settler >= release_s - 0.03f && phase_settler <= follow_s + 0.07f;
+                    weapon_trail.set_emitting_on(settler_char, s_trail_on, selected_stance == melee_fight.COMBAT_STANCE.FISTS, s_clip.use_left_arm);
 
                     if (!full_battle_finished)
                     {
@@ -1525,7 +1692,7 @@ public class combat_sandbox : MonoBehaviour
         // Model Check Pose override (T-Pose, A-Pose, Arms Fwd, Arms Up, Crouch, Stride)
         if (active_model_pose != MODEL_POSE.NONE)
         {
-            if (held_weapon_trail != null) held_weapon_trail.clear();
+            weapon_trail.clear_on(settler_char);
             apply_model_pose(settler_char, active_model_pose);
             if (enemy_char != null) apply_model_pose(enemy_char, active_model_pose);
             return;
@@ -1565,7 +1732,7 @@ public class combat_sandbox : MonoBehaviour
         {
             if (scrub_mode)
             {
-                if (held_weapon_trail != null) held_weapon_trail.clear();
+                weapon_trail.clear_on(settler_char);
                 melee_fight.play_fight_animation(
                     settler_char, enemy_char, single_attack_phase, 0, weapon_prefab,
                     selected_stance, active_single_attack, selected_height);
@@ -1598,15 +1765,15 @@ public class combat_sandbox : MonoBehaviour
                 if (single_attack_phase >= 1f)
                 {
                     playing_single_attack = false;
-                    if (held_weapon_trail != null) held_weapon_trail.emitting = false;
+                    weapon_trail.set_emitting_on(settler_char, false);
                     if (enemy_char != null && reset_positions_each_cycle)
                         enemy_char.transform.position = Vector3.Lerp(enemy_char.transform.position, enemy_home, 0.7f);
                     pose_combat_guard(settler_char);
                 }
                 else
                 {
-                    if (held_weapon_trail != null)
-                        held_weapon_trail.emitting = show_weapon_trail && single_attack_phase >= release_t - 0.03f && single_attack_phase <= follow_t + 0.07f;
+                    bool trail_on = show_weapon_trail && single_attack_phase >= release_t - 0.03f && single_attack_phase <= follow_t + 0.07f;
+                    weapon_trail.set_emitting_on(settler_char, trail_on, selected_stance == melee_fight.COMBAT_STANCE.FISTS, clip.use_left_arm);
                     melee_fight.play_fight_animation(
                         settler_char, enemy_char, single_attack_phase, 0, weapon_prefab,
                         selected_stance, active_single_attack, selected_height);
@@ -1621,7 +1788,7 @@ public class combat_sandbox : MonoBehaviour
         // Peace / idle stance
         if (!combat_stance_enabled)
         {
-            if (held_weapon_trail != null) held_weapon_trail.emitting = false;
+            weapon_trail.set_emitting_on(settler_char, false);
             pose_idle(settler_char);
             if (enemy_char != null) pose_idle(enemy_char);
             return;
@@ -1630,7 +1797,7 @@ public class combat_sandbox : MonoBehaviour
         // Combat stance ON, without auto-duel -> hold athletic bent-knee guard stance
         if (enemy_char == null || !auto_duel_enabled)
         {
-            if (held_weapon_trail != null) held_weapon_trail.emitting = false;
+            weapon_trail.set_emitting_on(settler_char, false);
             pose_combat_guard(settler_char);
             if (enemy_char != null) pose_idle(enemy_char);
             return;
@@ -1668,8 +1835,8 @@ public class combat_sandbox : MonoBehaviour
                 if (reset_positions_each_cycle)
                     enemy_char.transform.position = Vector3.Lerp(enemy_char.transform.position, enemy_home, 0.7f);
             }
-            if (held_weapon_trail != null)
-                held_weapon_trail.emitting = show_weapon_trail && phase_settler >= release_s - 0.03f && phase_settler <= follow_s + 0.07f;
+            bool duel_trail_on = show_weapon_trail && phase_settler >= release_s - 0.03f && phase_settler <= follow_s + 0.07f;
+            weapon_trail.set_emitting_on(settler_char, duel_trail_on, selected_stance == melee_fight.COMBAT_STANCE.FISTS, s_clip.use_left_arm);
             melee_fight.play_fight_animation(settler_char, enemy_char, phase_settler, swing_settler, weapon_prefab, selected_stance, null, selected_height);
         }
 
@@ -1748,6 +1915,109 @@ public class combat_sandbox : MonoBehaviour
         return dir * target_r;
     }
 
+    // Mirrors arm.cs's anatomical circular elbow pole in normalized shoulder-local (right, up, forward) space
+    Vector3 compute_base_elbow_bend_dir(Vector3 dir, bool is_right)
+    {
+        float side = is_right ? 1f : -1f;
+        Vector3 low_pole = new Vector3(side * 0.12f, -1f, -0.45f).normalized;
+        Vector3 high_pole = new Vector3(side * 0.78f, -0.42f, 0.48f).normalized;
+        float high_blend = Mathf.SmoothStep(0f, 1f, (dir.y - 0.15f) / 0.55f);
+        Vector3 pole = Vector3.Slerp(low_pole, high_pole, high_blend);
+
+        float back_blend = Mathf.SmoothStep(0f, 1f, (-dir.z - 0.25f) / 0.55f);
+        if (back_blend > 1e-3f)
+        {
+            Vector3 back_pole = new Vector3(side * 0.65f, -0.65f, -0.38f).normalized;
+            pole = Vector3.Slerp(pole, back_pole, back_blend * 0.6f);
+        }
+
+        Vector3 bend = pole - Vector3.Dot(pole, dir) * dir;
+        if (bend.sqrMagnitude < 1e-4f)
+        {
+            Vector3 fallback = new Vector3(side, 0f, 0f);
+            bend = fallback - Vector3.Dot(fallback, dir) * dir;
+        }
+        return bend.normalized;
+    }
+
+    // Predicts elbow position relative to shoulder (in normalized arm-length units) for a given hand_offset + elbow_out
+    Vector3 predict_elbow_offset(Vector3 hand_offset, float elbow_out_deg, bool is_right)
+    {
+        get_arm_ratios(out float a, out float b);
+        float d = hand_offset.magnitude;
+        Vector3 dir = d > 1e-4f ? hand_offset / d : Vector3.forward;
+
+        float min_flex_d = Mathf.Sqrt(Mathf.Max(0f, a * a + b * b - 2f * a * b * 0.848f));
+        float min_reach = Mathf.Max(Mathf.Abs(a - b) + 0.01f, min_flex_d);
+        float d_clamped = Mathf.Clamp(d, min_reach, 0.985f);
+
+        Vector3 bend = compute_base_elbow_bend_dir(dir, is_right);
+        if (Mathf.Abs(elbow_out_deg) > 1e-3f)
+        {
+            float side = is_right ? 1f : -1f;
+            bend = (Quaternion.AngleAxis(side * elbow_out_deg, dir) * bend).normalized;
+        }
+
+        float d1 = (d_clamped * d_clamped + a * a - b * b) / (2f * d_clamped);
+        float lambda = Mathf.Sqrt(Mathf.Max(0f, a * a - d1 * d1));
+        return dir * d1 + bend * lambda;
+    }
+
+    // Current elbow Back/Forward position as fraction of bicep length (-0.80 = back, 0 = under shoulder, +0.95 = forward)
+    float compute_elbow_bf(Vector3 hand_offset, float elbow_out_deg, bool is_right)
+    {
+        get_arm_ratios(out float a, out _);
+        Vector3 e = predict_elbow_offset(hand_offset, elbow_out_deg, is_right);
+        return Mathf.Clamp(e.z / Mathf.Max(a, 1e-4f), -0.80f, 0.95f);
+    }
+
+    // Swings the bicep forward/backward around the shoulder to hit target_bf while carrying the forearm smoothly
+    // and updating hand_offset + elbow_out to match the new elbow position seamlessly.
+    void apply_elbow_bf_to_pose(ref Vector3 hand_offset, ref float elbow_out_deg, float target_bf, bool is_right)
+    {
+        get_arm_ratios(out float a, out float b);
+        Vector3 e_old = predict_elbow_offset(hand_offset, elbow_out_deg, is_right);
+        Vector3 f_raw = hand_offset - e_old;
+        Vector3 f_dir = f_raw.sqrMagnitude > 1e-5f ? f_raw.normalized : Vector3.forward;
+
+        float ez = Mathf.Clamp(target_bf, -0.80f, 0.95f) * a;
+        float max_ex = Mathf.Sqrt(Mathf.Max(0f, a * a - ez * ez));
+        float ex = Mathf.Clamp(e_old.x, -max_ex, max_ex);
+        float ey_mag = Mathf.Sqrt(Mathf.Max(0f, a * a - ex * ex - ez * ez));
+        float ey = (e_old.y > 0.08f ? 1f : -1f) * ey_mag;
+        Vector3 e_new = new Vector3(ex, ey, ez);
+
+        // Keep elbow hinge angle within physical limits [32 deg, 170 deg]
+        Vector3 neg_bicep = -e_new.normalized;
+        float cos_ang = Vector3.Dot(neg_bicep, f_dir);
+        const float COS_MIN_ANGLE = 0.848f;  // 32 deg min flexion
+        const float COS_MAX_ANGLE = -0.985f; // 170 deg max extension
+        if (cos_ang > COS_MIN_ANGLE || cos_ang < COS_MAX_ANGLE)
+        {
+            float clamped_cos = Mathf.Clamp(cos_ang, COS_MAX_ANGLE, COS_MIN_ANGLE);
+            float clamped_sin = Mathf.Sqrt(Mathf.Max(0f, 1f - clamped_cos * clamped_cos));
+            Vector3 perp = f_dir - Vector3.Dot(f_dir, neg_bicep) * neg_bicep;
+            if (perp.sqrMagnitude < 1e-4f) perp = Vector3.up;
+            f_dir = (neg_bicep * clamped_cos + perp.normalized * clamped_sin).normalized;
+        }
+
+        Vector3 h_new = e_new + f_dir * b;
+        float h_mag = h_new.magnitude;
+        if (h_mag > 1e-4f)
+        {
+            Vector3 dir = h_new / h_mag;
+            Vector3 base_bend = compute_base_elbow_bend_dir(dir, is_right);
+            Vector3 e_perp = e_new - Vector3.Dot(e_new, dir) * dir;
+            if (e_perp.sqrMagnitude > 1e-5f)
+            {
+                float side = is_right ? 1f : -1f;
+                elbow_out_deg = Mathf.Clamp(side * Vector3.SignedAngle(base_bend, e_perp.normalized, dir), -90f, 90f);
+            }
+        }
+
+        hand_offset = h_new;
+    }
+
     float draw_float_control(string id, string label, float value, float min, float max, float step, string format = "0.00", Color? dot_color = null)
     {
         if (!text_buffers.TryGetValue(id, out string buf))
@@ -1819,14 +2089,53 @@ public class combat_sandbox : MonoBehaviour
         );
     }
 
+    void draw_mode_picker_gui()
+    {
+        float w = 440f;
+        float h = 230f;
+        Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+
+        GUI.Box(r, "Select Sandbox Mode");
+        GUILayout.BeginArea(new Rect(r.x + 18, r.y + 34, r.width - 36, r.height - 46));
+
+        GUILayout.Label("Choose a workspace (you can switch modes anytime from the top bar):");
+        GUILayout.Space(10);
+
+        if (GUILayout.Button("NPC Model Sandbox\nGenerate multiple randomized NPCs, test proportions, hair, gear & joints", GUILayout.Height(62)))
+            switch_mode(SANDBOX_MODE.NPC_SANDBOX);
+
+        GUILayout.Space(10);
+
+        if (GUILayout.Button("Combat Sandbox\nTune weapon stances, 3-keypoint attacks, hit zones, VFX/audio & full battles", GUILayout.Height(62)))
+            switch_mode(SANDBOX_MODE.COMBAT_SANDBOX);
+
+        GUILayout.EndArea();
+    }
+
     void OnGUI()
     {
+        if (current_mode == SANDBOX_MODE.PICKER)
+        {
+            draw_mode_picker_gui();
+            return;
+        }
+
         float max_height = Mathf.Max(360f, Screen.height - 24f);
         panel_rect = new Rect(12, 12, 465, Mathf.Min(660f, max_height));
+
+        if (current_mode == SANDBOX_MODE.NPC_SANDBOX)
+        {
+            if (npc_mode != null) npc_mode.draw_gui(panel_rect);
+            return;
+        }
 
         GUI.Box(panel_rect, "Combat Sandbox");
         GUILayout.BeginArea(new Rect(panel_rect.x + 8, panel_rect.y + 24, panel_rect.width - 16, panel_rect.height - 32));
         panel_scroll = GUILayout.BeginScrollView(panel_scroll);
+
+        // Mode switcher bar right at the top
+        draw_mode_switcher_bar();
+        GUILayout.Space(6);
 
         // 1. Weapon Dropdown
         GUILayout.Label("Weapon:");
@@ -1879,14 +2188,14 @@ public class combat_sandbox : MonoBehaviour
         GUILayout.Space(6);
 
         // 3. Combat Stance selector (Fists / Sword / Axe) + toggle
-        GUILayout.Label("Stance (auto-picks with weapon):");
+        GUILayout.Label("Stance (switches matching weapon):");
         GUILayout.BeginHorizontal();
         if (GUILayout.Button(selected_stance == melee_fight.COMBAT_STANCE.FISTS ? "[Fists]" : "Fists"))
-            { selected_stance = melee_fight.COMBAT_STANCE.FISTS; clear_stance_text_buffers(); }
+            select_stance_and_weapon(melee_fight.COMBAT_STANCE.FISTS);
         if (GUILayout.Button(selected_stance == melee_fight.COMBAT_STANCE.SWORD ? "[Sword]" : "Sword"))
-            { selected_stance = melee_fight.COMBAT_STANCE.SWORD; clear_stance_text_buffers(); }
+            select_stance_and_weapon(melee_fight.COMBAT_STANCE.SWORD);
         if (GUILayout.Button(selected_stance == melee_fight.COMBAT_STANCE.AXE ? "[Axe]" : "Axe"))
-            { selected_stance = melee_fight.COMBAT_STANCE.AXE; clear_stance_text_buffers(); }
+            select_stance_and_weapon(melee_fight.COMBAT_STANCE.AXE);
         GUILayout.EndHorizontal();
 
         string stance_label = combat_stance_enabled ? "Combat Stance: ON (Drawn)" : "Combat Stance: OFF (Sheathed)";
@@ -1997,13 +2306,18 @@ public class combat_sandbox : MonoBehaviour
                     if (editing_kp_index < clip.keypoints.Length - 1)
                     {
                         var kp = clip.keypoints[editing_kp_index];
+                        bool kp_is_right = !clip.use_left_arm;
                         Vector3 hand_before = kp.hand_offset;
+                        float eout_before = kp.elbow_out;
                         GUILayout.Label("Editing " + melee_fight.attack_display_name(active_single_attack) + " KP " + editing_kp_index + ":");
                         kp.hand_offset.x = draw_float_control("kp_hx", "Arm L/R", kp.hand_offset.x, -1.2f, 1.2f, 0.05f, "0.00", COL_X);
                         kp.hand_offset.y = draw_float_control("kp_hy", "Arm D/U", kp.hand_offset.y, -1.2f, 1.2f, 0.05f, "0.00", COL_Y);
                         kp.hand_offset.z = draw_float_control("kp_hz", "Arm B/F", kp.hand_offset.z, -1.0f, 1.2f, 0.05f, "0.00", COL_Z);
                         if (kp.hand_offset != hand_before)
+                        {
                             text_buffers.Remove("kp_ebend");
+                            text_buffers.Remove("kp_ebf");
+                        }
 
                         float cur_bend = hand_offset_to_elbow_bend(kp.hand_offset);
                         float next_bend = draw_float_control("kp_ebend", "Elbow Bend", cur_bend, 0f, 148f, 4f, "0.#", COL_ELBOW);
@@ -2011,8 +2325,20 @@ public class combat_sandbox : MonoBehaviour
                         {
                             kp.hand_offset = apply_elbow_bend_to_offset(kp.hand_offset, next_bend);
                             text_buffers.Remove("kp_hx"); text_buffers.Remove("kp_hy"); text_buffers.Remove("kp_hz");
+                            text_buffers.Remove("kp_ebf");
                         }
                         kp.elbow_out = draw_float_control("kp_eout", "Elbow I/O", kp.elbow_out, -90f, 90f, 5f, "0.#", COL_ELBOW);
+                        if (Mathf.Abs(kp.elbow_out - eout_before) > 0.05f)
+                            text_buffers.Remove("kp_ebf");
+
+                        float cur_ebf = compute_elbow_bf(kp.hand_offset, kp.elbow_out, kp_is_right);
+                        float next_ebf = draw_float_control("kp_ebf", "Elbow B/F", cur_ebf, -0.80f, 0.95f, 0.05f, "0.00", COL_ELBOW);
+                        if (Mathf.Abs(next_ebf - cur_ebf) > 0.005f)
+                        {
+                            apply_elbow_bf_to_pose(ref kp.hand_offset, ref kp.elbow_out, next_ebf, kp_is_right);
+                            text_buffers.Remove("kp_hx"); text_buffers.Remove("kp_hy"); text_buffers.Remove("kp_hz");
+                            text_buffers.Remove("kp_ebend"); text_buffers.Remove("kp_eout");
+                        }
 
                         kp.wrist_euler.x = draw_float_control("kp_wx", "Wrist X", kp.wrist_euler.x, -180f, 180f, 5f, "0.#", COL_X);
                         kp.wrist_euler.y = draw_float_control("kp_wy", "Wrist Y", kp.wrist_euler.y, -180f, 180f, 5f, "0.#", COL_Y);
@@ -2077,19 +2403,34 @@ public class combat_sandbox : MonoBehaviour
 
                 GUILayout.Label(selected_stance + " Stance — Right Hand:");
                 Vector3 rh_before = sp.right_hand;
+                float reout_before = sp.right_elbow_out;
                 sp.right_hand.x = draw_float_control("st_rx", "R Arm L/R", sp.right_hand.x, -1.0f, 1.0f, 0.04f, "0.00", COL_X);
                 sp.right_hand.y = draw_float_control("st_ry", "R Arm D/U", sp.right_hand.y, -1.0f, 1.0f, 0.04f, "0.00", COL_Y);
                 sp.right_hand.z = draw_float_control("st_rz", "R Arm B/F", sp.right_hand.z, -0.8f, 1.0f, 0.04f, "0.00", COL_Z);
                 if (sp.right_hand != rh_before)
+                {
                     text_buffers.Remove("st_rebend");
+                    text_buffers.Remove("st_rebf");
+                }
                 float r_bend = hand_offset_to_elbow_bend(sp.right_hand);
                 float r_bend_next = draw_float_control("st_rebend", "R Elb Bend", r_bend, 0f, 148f, 4f, "0.#", COL_ELBOW);
                 if (Mathf.Abs(r_bend_next - r_bend) > 0.05f)
                 {
                     sp.right_hand = apply_elbow_bend_to_offset(sp.right_hand, r_bend_next);
                     text_buffers.Remove("st_rx"); text_buffers.Remove("st_ry"); text_buffers.Remove("st_rz");
+                    text_buffers.Remove("st_rebf");
                 }
                 sp.right_elbow_out = draw_float_control("st_reout", "R Elb I/O", sp.right_elbow_out, -90f, 90f, 5f, "0.#", COL_ELBOW);
+                if (Mathf.Abs(sp.right_elbow_out - reout_before) > 0.05f)
+                    text_buffers.Remove("st_rebf");
+                float r_ebf = compute_elbow_bf(sp.right_hand, sp.right_elbow_out, true);
+                float r_ebf_next = draw_float_control("st_rebf", "R Elb B/F", r_ebf, -0.80f, 0.95f, 0.05f, "0.00", COL_ELBOW);
+                if (Mathf.Abs(r_ebf_next - r_ebf) > 0.005f)
+                {
+                    apply_elbow_bf_to_pose(ref sp.right_hand, ref sp.right_elbow_out, r_ebf_next, true);
+                    text_buffers.Remove("st_rx"); text_buffers.Remove("st_ry"); text_buffers.Remove("st_rz");
+                    text_buffers.Remove("st_rebend"); text_buffers.Remove("st_reout");
+                }
                 sp.right_wrist.x = draw_float_control("st_rwx", "R Wrist X", sp.right_wrist.x, -180f, 180f, 5f, "0.#", COL_X);
                 sp.right_wrist.y = draw_float_control("st_rwy", "R Wrist Y", sp.right_wrist.y, -180f, 180f, 5f, "0.#", COL_Y);
                 sp.right_wrist.z = draw_float_control("st_rwz", "R Wrist Z", sp.right_wrist.z, -180f, 180f, 5f, "0.#", COL_Z);
@@ -2097,19 +2438,34 @@ public class combat_sandbox : MonoBehaviour
 
                 GUILayout.Label(selected_stance + " Stance — Left Hand:");
                 Vector3 lh_before = sp.left_hand;
+                float leout_before = sp.left_elbow_out;
                 sp.left_hand.x = draw_float_control("st_lx", "L Arm L/R", sp.left_hand.x, -1.0f, 1.0f, 0.04f, "0.00", COL_X);
                 sp.left_hand.y = draw_float_control("st_ly", "L Arm D/U", sp.left_hand.y, -1.0f, 1.0f, 0.04f, "0.00", COL_Y);
                 sp.left_hand.z = draw_float_control("st_lz", "L Arm B/F", sp.left_hand.z, -0.8f, 1.0f, 0.04f, "0.00", COL_Z);
                 if (sp.left_hand != lh_before)
+                {
                     text_buffers.Remove("st_lebend");
+                    text_buffers.Remove("st_lebf");
+                }
                 float l_bend = hand_offset_to_elbow_bend(sp.left_hand);
                 float l_bend_next = draw_float_control("st_lebend", "L Elb Bend", l_bend, 0f, 148f, 4f, "0.#", COL_ELBOW);
                 if (Mathf.Abs(l_bend_next - l_bend) > 0.05f)
                 {
                     sp.left_hand = apply_elbow_bend_to_offset(sp.left_hand, l_bend_next);
                     text_buffers.Remove("st_lx"); text_buffers.Remove("st_ly"); text_buffers.Remove("st_lz");
+                    text_buffers.Remove("st_lebf");
                 }
                 sp.left_elbow_out = draw_float_control("st_leout", "L Elb I/O", sp.left_elbow_out, -90f, 90f, 5f, "0.#", COL_ELBOW);
+                if (Mathf.Abs(sp.left_elbow_out - leout_before) > 0.05f)
+                    text_buffers.Remove("st_lebf");
+                float l_ebf = compute_elbow_bf(sp.left_hand, sp.left_elbow_out, false);
+                float l_ebf_next = draw_float_control("st_lebf", "L Elb B/F", l_ebf, -0.80f, 0.95f, 0.05f, "0.00", COL_ELBOW);
+                if (Mathf.Abs(l_ebf_next - l_ebf) > 0.005f)
+                {
+                    apply_elbow_bf_to_pose(ref sp.left_hand, ref sp.left_elbow_out, l_ebf_next, false);
+                    text_buffers.Remove("st_lx"); text_buffers.Remove("st_ly"); text_buffers.Remove("st_lz");
+                    text_buffers.Remove("st_lebend"); text_buffers.Remove("st_leout");
+                }
                 sp.left_wrist.x = draw_float_control("st_lwx", "L Wrist X", sp.left_wrist.x, -180f, 180f, 5f, "0.#", COL_X);
                 sp.left_wrist.y = draw_float_control("st_lwy", "L Wrist Y", sp.left_wrist.y, -180f, 180f, 5f, "0.#", COL_Y);
                 sp.left_wrist.z = draw_float_control("st_lwz", "L Wrist Z", sp.left_wrist.z, -180f, 180f, 5f, "0.#", COL_Z);
@@ -2224,7 +2580,7 @@ public class combat_sandbox : MonoBehaviour
         if (GUILayout.Button(show_weapon_trail ? "Trail: ON" : "Trail: OFF", GUILayout.Height(24)))
         {
             show_weapon_trail = !show_weapon_trail;
-            if (!show_weapon_trail && held_weapon_trail != null) held_weapon_trail.clear();
+            if (!show_weapon_trail) weapon_trail.clear_on(settler_char);
         }
         GUILayout.EndHorizontal();
 

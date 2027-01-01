@@ -26,6 +26,8 @@ public class arm : MonoBehaviour, IArmController
 
     public Transform to_grab;
     public bool elbow_bends_backwards = false;
+    public bool use_procedural_mesh = true;
+    public float arm_muscle = 0.25f;
 
     public IArmController controller
     {
@@ -46,6 +48,9 @@ public class arm : MonoBehaviour, IArmController
     public float forearm_ratio => total_length > 1e-4f ? forearm_length / total_length : 0.5f;
     public float extension => (hand.position - shoulder.position).magnitude / total_length;
     public float in_front_amount => Vector3.Dot(hand.position - shoulder.position, shoulder.forward) / total_length;
+    public float current_deltoid_world_radius =>
+        (measured_arm_radius > 0f ? measured_arm_radius : bicep_length * 0.115f)
+        * (0.86f + Mathf.Clamp01(arm_muscle) * 0.66f * 0.38f);
 
     //###############//
     // Private state //
@@ -56,6 +61,12 @@ public class arm : MonoBehaviour, IArmController
 
     Transform initial_shoulder;
     Transform initial_elbow;
+    Transform elbow_joint;
+    Vector3 init_arm_local_pos;
+    bool has_init_arm_local_pos = false;
+    float measured_arm_radius = -1f;
+    Material cached_skin_mat;
+    GameObject procedural_arm_go;
     float elbow_side = 1f;
     int external_control_frame = -1;
     readonly List<Mesh> runtime_forearm_meshes = new List<Mesh>();
@@ -71,6 +82,18 @@ public class arm : MonoBehaviour, IArmController
 
         // Run the controller
         controller.control_arm(this);
+    }
+
+    private void LateUpdate()
+    {
+        sync_elbow_joint();
+    }
+
+    void sync_elbow_joint()
+    {
+        if (elbow_joint == null || shoulder == null || elbow == null) return;
+        elbow_joint.position = elbow.position;
+        elbow_joint.rotation = Quaternion.Slerp(shoulder.rotation, elbow.rotation, 0.5f);
     }
 
     public void control_arm(arm arm)
@@ -104,13 +127,14 @@ public class arm : MonoBehaviour, IArmController
 
         // Create a new shoulder object with
         // rotation so that down points towards elbow
+        Transform raw_shoulder = shoulder;
         Transform shoulder_new = new GameObject("shoulder").transform;
-        shoulder_new.position = shoulder.position;
-        Vector3 shoulder_up = shoulder.position - elbow.position;
+        shoulder_new.position = raw_shoulder.position;
+        Vector3 shoulder_up = raw_shoulder.position - elbow.position;
         Vector3 shoulder_forward = Vector3.Cross(right, shoulder_up);
         shoulder_new.rotation = Quaternion.LookRotation(shoulder_forward, shoulder_up);
         shoulder_new.SetParent(transform);
-        shoulder.SetParent(shoulder_new);
+        raw_shoulder.SetParent(shoulder_new);
         shoulder = shoulder_new;
 
         // Create a new elbow object with
@@ -128,11 +152,11 @@ public class arm : MonoBehaviour, IArmController
         // Reparent hand directly under elbow_new BEFORE scaling the forearm mesh so hand/weapons stay uniform scale
         hand.transform.SetParent(elbow_new, worldPositionStays: true);
 
-        // Trim the settler's over-long forearm (original FBX had no hands so the forearm ran to fingertip length,
-        // and its rounded tip mesh had a stub-ball bulge extending past the hand pivot).
+        // Trim the settler's over-long forearm (original FBX had no hands so the forearm ran to fingertip length)
         bool is_settler = GetComponentInParent<settler>() != null;
-        float forearm_scale = is_settler ? 0.66f : 1.0f;
-        float forearm_mesh_scale = is_settler ? 0.62f : 1.0f;
+        bool use_proc_settler = is_settler && use_procedural_mesh;
+        float forearm_scale = use_proc_settler ? 0.66f : 1.0f;
+        float forearm_mesh_scale = use_proc_settler ? 0.62f : 1.0f;
         if (Mathf.Abs(forearm_scale - 1f) > 1e-3f)
         {
             Transform forearm_holder = new GameObject("forearm_mesh_scale").transform;
@@ -140,7 +164,6 @@ public class arm : MonoBehaviour, IArmController
             raw_elbow.SetParent(forearm_holder, worldPositionStays: true);
             forearm_holder.localScale = new Vector3(1f, forearm_mesh_scale, 1f);
             hand.position = elbow_new.position - elbow_new.up * (orig_forearm_length * forearm_scale);
-            taper_forearm_wrist(raw_elbow, elbow_new, orig_forearm_length * forearm_scale);
         }
         else
         {
@@ -151,6 +174,13 @@ public class arm : MonoBehaviour, IArmController
 
         bicep_length = (elbow.position - shoulder.position).magnitude;
         forearm_length = orig_forearm_length * forearm_scale;
+
+        // Replace settler's rigid overlapping bicep/forearm cylinders with one continuous GPU-skinned
+        // procedural arm mesh driven by shoulder, a corrective half-angle elbow_joint bone, and elbow.
+        if (use_proc_settler)
+        {
+            setup_procedural_skinned_arm(raw_shoulder, raw_elbow);
+        }
 
         // Record the initial shoulder location + rotation
         initial_shoulder = new GameObject("initial_shoulder").transform;
@@ -169,83 +199,150 @@ public class arm : MonoBehaviour, IArmController
         Vector3 body_center = owner != null ? owner.transform.position
             : (transform.parent != null ? transform.parent.position : transform.position);
         elbow_side = Vector3.Dot(shoulder.position - body_center, initial_shoulder.right) >= 0f ? 1f : -1f;
+
+        // Capture initial shoulder socket placement & apply procedural shoulder height/width scaling with Muscle/Fat
+        init_arm_local_pos = transform.localPosition;
+        has_init_arm_local_pos = true;
+        if (use_proc_settler)
+            apply_shoulder_placement();
     }
 
-    /// <summary> Smoothly tapers the lower half of the settler's forearm mesh into an oval wrist,
-    /// removing the built-in rounded stub-ball bulge from human_new.fbx without modifying the FBX asset. </summary>
-    void taper_forearm_wrist(Transform raw_elbow, Transform elbow_frame, float wrist_dist)
+    void apply_shoulder_placement()
     {
-        if (raw_elbow == null || wrist_dist < 1e-3f) return;
+        if (!has_init_arm_local_pos || transform.parent == null) return;
+        float m = Mathf.Clamp01(arm_muscle) * 0.66f;
 
-        foreach (var mf in raw_elbow.GetComponentsInChildren<MeshFilter>())
+        // Lower the shoulder socket slightly so the arm top sits cleanly under the curved shoulder dome
+        // (matching Original FBX's shoulder height) and broadens subtly with Muscle.
+        Vector3 world_right = initial_shoulder != null ? initial_shoulder.right : transform.right;
+        Vector3 world_up = initial_shoulder != null ? initial_shoulder.up : Vector3.up;
+        float out_m = elbow_side * (procedural_body.tuning.socket_out + procedural_body.tuning.arm_in_out + m * 0.054f);
+        float up_m = procedural_body.tuning.socket_up + m * 0.008f;
+        Vector3 local_shift = transform.parent.InverseTransformVector(world_right * out_m + world_up * up_m);
+        transform.localPosition = init_arm_local_pos + local_shift;
+    }
+
+    /// <summary> Replaces the settler's two rigid bicep/forearm cylinder renderers with one continuous
+    /// GPU-skinned procedural arm mesh using a corrective half-angle elbow_joint bone. </summary>
+    void setup_procedural_skinned_arm(Transform raw_shoulder, Transform raw_elbow)
+    {
+        // Measure the character's exact arm cross-section radius and grab the live skin material
+        float fallback_r = bicep_length * 0.115f;
+        measured_arm_radius = procedural_limb.measure_segment_radius(raw_shoulder, shoulder, bicep_length, fallback_r);
+
+        Material skin_mat = null;
+        Renderer orig_rend = raw_shoulder != null ? raw_shoulder.GetComponentInChildren<Renderer>() : null;
+        if (orig_rend != null) skin_mat = orig_rend.sharedMaterial;
+        if (skin_mat == null && raw_elbow != null)
         {
-            if (mf.sharedMesh == null || !mf.sharedMesh.isReadable) continue;
+            var er = raw_elbow.GetComponentInChildren<Renderer>();
+            if (er != null) skin_mat = er.sharedMaterial;
+        }
+        if (skin_mat == null)
+            skin_mat = Resources.Load<Material>("materials/standard_shader/skin");
+        cached_skin_mat = skin_mat;
 
-            Mesh cloned = Instantiate(mf.sharedMesh);
-            Vector3[] verts = cloned.vertices;
-            if (verts == null || verts.Length == 0) { Destroy(cloned); continue; }
+        // Create corrective half-angle elbow_joint bone (prevents elbow pinching/collapse even at 148 deg bend)
+        elbow_joint = new GameObject("elbow_joint").transform;
+        elbow_joint.SetParent(transform, false);
+        sync_elbow_joint();
 
-            // 1. Measure the natural upper-forearm cross-section radius (immune to FBX scale)
-            float r_ref = 0f;
-            int r_count = 0;
-            for (int i = 0; i < verts.Length; ++i)
+        Color? initial_tint = null;
+        if (orig_rend != null)
+        {
+            var orig_skin = orig_rend.GetComponent<skin>();
+            if (orig_skin != null) initial_tint = orig_skin.color;
+        }
+
+        build_or_replace_procedural_arm(initial_tint);
+
+        // Disable ONLY the rigid bicep/forearm skin MeshRenderers (keep armor locators & hand attachments intact!)
+        disable_limb_skin_renderers(raw_shoulder);
+        disable_limb_skin_renderers(raw_elbow);
+    }
+
+    void build_or_replace_procedural_arm(Color? skin_tint)
+    {
+        if (measured_arm_radius <= 0f || shoulder == null || elbow == null || elbow_joint == null || hand == null) return;
+
+        // Snapshot current bone transforms and briefly restore bind pose so bindposes stay exact
+        Quaternion saved_s_rot = shoulder.rotation;
+        Vector3 saved_e_pos = elbow.position;
+        Quaternion saved_e_rot = elbow.rotation;
+        if (initial_shoulder != null && initial_elbow != null)
+        {
+            shoulder.rotation = initial_shoulder.rotation;
+            elbow.position = initial_elbow.position;
+            elbow.rotation = initial_elbow.rotation;
+            sync_elbow_joint();
+        }
+
+        if (procedural_arm_go != null)
+        {
+            var old_smr = procedural_arm_go.GetComponent<SkinnedMeshRenderer>();
+            if (old_smr != null && old_smr.sharedMesh != null)
             {
-                Vector3 wp = mf.transform.TransformPoint(verts[i]);
-                Vector3 rel = wp - elbow_frame.position;
-                float ly = Vector3.Dot(rel, elbow_frame.up);
-                float u = -ly / wrist_dist;
-                if (u >= 0.12f && u <= 0.45f)
-                {
-                    float lx = Vector3.Dot(rel, elbow_frame.right);
-                    float lz = Vector3.Dot(rel, elbow_frame.forward);
-                    r_ref += Mathf.Sqrt(lx * lx + lz * lz);
-                    r_count++;
-                }
+                runtime_forearm_meshes.Remove(old_smr.sharedMesh);
+                Destroy(old_smr.sharedMesh);
             }
-            if (r_count == 0) { Destroy(cloned); continue; }
-            r_ref /= r_count;
+            Destroy(procedural_arm_go);
+            procedural_arm_go = null;
+        }
 
-            // 2. Smoothly taper the lower forearm (u: 0.25 -> 1.0) into a sleek oval wrist
-            //    (thinner in palm-to-back X, slightly wider in thumb-to-pinky Z) and remove the end bulge
-            for (int i = 0; i < verts.Length; ++i)
+        Mesh proc_mesh = procedural_limb.build_skinned_arm(
+            transform, shoulder, elbow_joint, elbow, hand, measured_arm_radius, arm_muscle, cached_skin_mat, out SkinnedMeshRenderer smr);
+        if (proc_mesh != null)
+            runtime_forearm_meshes.Add(proc_mesh);
+        if (smr != null)
+        {
+            procedural_arm_go = smr.gameObject;
+            if (skin_tint.HasValue)
             {
-                Vector3 wp = mf.transform.TransformPoint(verts[i]);
-                Vector3 rel = wp - elbow_frame.position;
-                float ly = Vector3.Dot(rel, elbow_frame.up);
-                float u = Mathf.Clamp01(-ly / wrist_dist);
-                if (u <= 0.25f) continue;
-
-                float t = Mathf.SmoothStep(0f, 1f, (u - 0.25f) / 0.75f);
-                float lx = Vector3.Dot(rel, elbow_frame.right);
-                float lz = Vector3.Dot(rel, elbow_frame.forward);
-
-                // Clamp any stub-ball bulge smoothly inside a wrist oval matched to the hand base
-                float max_rx = r_ref * Mathf.Lerp(1.05f, 0.64f, t);
-                float max_rz = r_ref * Mathf.Lerp(1.05f, 0.86f, t);
-                float ellip = Mathf.Sqrt((lx / max_rx) * (lx / max_rx) + (lz / max_rz) * (lz / max_rz));
-                if (ellip > 1f)
-                {
-                    lx /= ellip;
-                    lz /= ellip;
-                }
-
-                // Gentle overall inward taper on the lower third so inner vertices blend smoothly too
-                float soft_taper = Mathf.Lerp(1f, 0.94f, t * t);
-                lx *= soft_taper;
-                lz *= soft_taper;
-
-                Vector3 new_wp = elbow_frame.position
-                    + elbow_frame.right * lx
-                    + elbow_frame.up * ly
-                    + elbow_frame.forward * lz;
-                verts[i] = mf.transform.InverseTransformPoint(new_wp);
+                var new_skin = smr.GetComponent<skin>();
+                if (new_skin != null) new_skin.color = skin_tint.Value;
             }
+        }
 
-            cloned.vertices = verts;
-            cloned.RecalculateNormals();
-            cloned.RecalculateBounds();
-            mf.sharedMesh = cloned;
-            runtime_forearm_meshes.Add(cloned);
+        // Restore live pose immediately
+        if (initial_shoulder != null && initial_elbow != null)
+        {
+            shoulder.rotation = saved_s_rot;
+            elbow.position = saved_e_pos;
+            elbow.rotation = saved_e_rot;
+            sync_elbow_joint();
+        }
+    }
+
+    /// <summary> Temporarily snaps shoulder & elbow to bind pose for procedural sleeve skinning. </summary>
+    public void snap_to_rest_for_bind()
+    {
+        if (initial_shoulder == null || initial_elbow == null || shoulder == null || elbow == null) return;
+        shoulder.rotation = initial_shoulder.rotation;
+        elbow.position = initial_elbow.position;
+        elbow.rotation = initial_elbow.rotation;
+        sync_elbow_joint();
+    }
+
+    /// <summary> Live-updates the procedural skinned arm Muscle (0..1) morph
+    /// and repositions the shoulder socket smoothly. </summary>
+    public void set_arm_build(float muscle, Color? skin_tint = null)
+    {
+        arm_muscle = Mathf.Clamp01(muscle);
+        if (use_procedural_mesh)
+        {
+            apply_shoulder_placement();
+            if (measured_arm_radius > 0f)
+                build_or_replace_procedural_arm(skin_tint);
+        }
+    }
+
+    static void disable_limb_skin_renderers(Transform root)
+    {
+        if (root == null) return;
+        foreach (var mr in root.GetComponentsInChildren<MeshRenderer>())
+        {
+            if (mr.GetComponentInParent<armour_locator>() != null) continue;
+            mr.enabled = false;
         }
     }
 
@@ -441,6 +538,8 @@ public class arm : MonoBehaviour, IArmController
         Vector3 elbow_fw = Vector3.Cross(right, elbow_up);
         if (elbow_fw.sqrMagnitude > 1e-6f)
             elbow.rotation = Quaternion.LookRotation(elbow_fw, elbow_up);
+
+        sync_elbow_joint();
     }
 
     public Vector3 nearest_in_reach(Vector3 target)

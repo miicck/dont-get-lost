@@ -155,7 +155,7 @@ public class melee_fight : character_interactable
             }
 
             bool trail_active_me = phase_me >= release_me - 0.03f && phase_me <= follow_me + 0.06f;
-            weapon_trail.set_emitting_on(c, trail_active_me);
+            weapon_trail.set_emitting_on(c, trail_active_me, stance_me == COMBAT_STANCE.FISTS, clip_me.use_left_arm);
             play_fight_animation(c, fighting, phase_me, swing_index_me, weapon_me);
         }
 
@@ -264,8 +264,8 @@ public class melee_fight : character_interactable
         SWORD_STAB,
 
         AXE_OVERHEAD_CLEAVE,
-        AXE_WIDE_SWEEP,
-        AXE_HOOK_BASH,
+        AXE_RIGHT_SWEEP,
+        AXE_LEFT_SWEEP,
 
         FISTS_LEFT_JAB,
         FISTS_RIGHT_CROSS,
@@ -288,7 +288,7 @@ public class melee_fight : character_interactable
             case COMBAT_STANCE.SWORD:
                 return new ATTACK_TYPE[] { ATTACK_TYPE.SWORD_DIAGONAL_SLASH, ATTACK_TYPE.SWORD_HORIZONTAL_SLASH, ATTACK_TYPE.SWORD_STAB };
             case COMBAT_STANCE.AXE:
-                return new ATTACK_TYPE[] { ATTACK_TYPE.AXE_OVERHEAD_CLEAVE, ATTACK_TYPE.AXE_WIDE_SWEEP, ATTACK_TYPE.AXE_HOOK_BASH };
+                return new ATTACK_TYPE[] { ATTACK_TYPE.AXE_OVERHEAD_CLEAVE, ATTACK_TYPE.AXE_RIGHT_SWEEP, ATTACK_TYPE.AXE_LEFT_SWEEP };
             default:
                 return new ATTACK_TYPE[] { ATTACK_TYPE.FISTS_LEFT_JAB, ATTACK_TYPE.FISTS_RIGHT_CROSS, ATTACK_TYPE.FISTS_RIGHT_HOOK };
         }
@@ -302,8 +302,8 @@ public class melee_fight : character_interactable
             case ATTACK_TYPE.SWORD_HORIZONTAL_SLASH: return "Horizontal Slash";
             case ATTACK_TYPE.SWORD_STAB: return "Stab";
             case ATTACK_TYPE.AXE_OVERHEAD_CLEAVE: return "Overhead Cleave";
-            case ATTACK_TYPE.AXE_WIDE_SWEEP: return "Right Sweep";
-            case ATTACK_TYPE.AXE_HOOK_BASH: return "Left Sweep";
+            case ATTACK_TYPE.AXE_RIGHT_SWEEP: return "Right Sweep";
+            case ATTACK_TYPE.AXE_LEFT_SWEEP: return "Left Sweep";
             case ATTACK_TYPE.FISTS_LEFT_JAB: return "Left Jab";
             case ATTACK_TYPE.FISTS_RIGHT_CROSS: return "Right Cross";
             case ATTACK_TYPE.FISTS_RIGHT_HOOK: return "Right Hook";

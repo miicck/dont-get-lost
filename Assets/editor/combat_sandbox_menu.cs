@@ -6,7 +6,7 @@ using UnityEngine.Rendering.HighDefinition;
 
 public static class combat_sandbox_menu
 {
-    [MenuItem("Tools/Open Combat Sandbox")]
+    [MenuItem("Tools/Open Sandbox Editor")]
     public static void open_combat_sandbox()
     {
         var scene = EditorSceneManager.OpenScene("Assets/scenes/default.unity", OpenSceneMode.Single);

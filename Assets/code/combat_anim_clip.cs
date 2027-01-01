@@ -192,9 +192,11 @@ public class combat_anim_clip
     public static readonly Vector3 AXE_GUARD_OFF = new Vector3(-0.23f, -0.11f, 0.52f);
     public static readonly Vector3 AXE_GUARD_OFF_WRIST = new Vector3(0f, 2.1f, 6.2f);
 
-    // Fists boxer guard: right rear hand tucked by cheek, left lead hand forward
-    public static readonly Vector3 FISTS_GUARD_RIGHT = new Vector3(-0.04f, 0.12f, 0.34f);
-    public static readonly Vector3 FISTS_GUARD_LEFT = new Vector3(0.08f, 0.18f, 0.52f);
+    // Fists boxer guard: user-tuned tight high guard
+    public static readonly Vector3 FISTS_GUARD_RIGHT = new Vector3(-0.14f, 0.17f, 0.55f);
+    public static readonly Vector3 FISTS_GUARD_LEFT = new Vector3(0.22f, 0.14f, 0.53f);
+    public const float FISTS_GUARD_RIGHT_ELBOW_OUT = -8.5f;
+    public const float FISTS_GUARD_LEFT_ELBOW_OUT = 10.4f;
 
     static Dictionary<melee_fight.ATTACK_TYPE, combat_anim_clip> _clips;
     static Dictionary<melee_fight.COMBAT_STANCE, stance_pose> _stances;
@@ -208,7 +210,11 @@ public class combat_anim_clip
             case melee_fight.COMBAT_STANCE.AXE:
                 return new stance_pose(AXE_GUARD_HAND, AXE_GUARD_WRIST, 0.90f, AXE_GUARD_OFF, AXE_GUARD_OFF_WRIST, 0.52f, 0f);
             default:
-                return new stance_pose(FISTS_GUARD_RIGHT, Vector3.zero, 1.00f, FISTS_GUARD_LEFT, Vector3.zero, 1.00f, 10f);
+                return new stance_pose(
+                    FISTS_GUARD_RIGHT, Vector3.zero, 1.00f,
+                    FISTS_GUARD_LEFT, Vector3.zero, 1.00f,
+                    10f,
+                    FISTS_GUARD_RIGHT_ELBOW_OUT, FISTS_GUARD_LEFT_ELBOW_OUT);
         }
     }
 
@@ -337,9 +343,9 @@ public class combat_anim_clip
                 new keypoint(1.00f, AXE_GUARD_HAND, AXE_GUARD_WRIST, AXE_GUARD_OFF, 0f)
             ),
 
-            // 2. Right Sweep (AXE_WIDE_SWEEP)
-            [melee_fight.ATTACK_TYPE.AXE_WIDE_SWEEP] = new combat_anim_clip(
-                melee_fight.ATTACK_TYPE.AXE_WIDE_SWEEP, false, 0.52f,
+            // 2. Right Sweep (AXE_RIGHT_SWEEP)
+            [melee_fight.ATTACK_TYPE.AXE_RIGHT_SWEEP] = new combat_anim_clip(
+                melee_fight.ATTACK_TYPE.AXE_RIGHT_SWEEP, false, 0.52f,
                 new keypoint(0.00f, AXE_GUARD_HAND, AXE_GUARD_WRIST, AXE_GUARD_OFF, 0f),
                 new keypoint(0.40f, new Vector3(0.61f, 0.04f, -0.05f), new Vector3(-6.6f, 97.9f, -5.2f), AXE_GUARD_OFF, 32f),
                 new keypoint(0.52f, new Vector3(0.39f, 0.04f, 1.04f), new Vector3(80.3f, 113.6f, -1.1f), AXE_GUARD_OFF, -24f),
@@ -347,13 +353,13 @@ public class combat_anim_clip
                 new keypoint(1.00f, AXE_GUARD_HAND, AXE_GUARD_WRIST, AXE_GUARD_OFF, 0f)
             ),
 
-            // 3. Left Sweep (AXE_HOOK_BASH)
-            [melee_fight.ATTACK_TYPE.AXE_HOOK_BASH] = new combat_anim_clip(
-                melee_fight.ATTACK_TYPE.AXE_HOOK_BASH, false, 0.46f,
+            // 3. Left Sweep (AXE_LEFT_SWEEP)
+            [melee_fight.ATTACK_TYPE.AXE_LEFT_SWEEP] = new combat_anim_clip(
+                melee_fight.ATTACK_TYPE.AXE_LEFT_SWEEP, false, 0.46f,
                 new keypoint(0.00f, AXE_GUARD_HAND, AXE_GUARD_WRIST, AXE_GUARD_OFF, 0f),
-                new keypoint(0.28f, new Vector3(-0.81f, 0.70f, 0.30f), new Vector3(84.3f, -34.7f, -61.6f), AXE_GUARD_OFF, 27.1f),
-                new keypoint(0.46f, new Vector3(-0.47f, 0.34f, 1.20f), new Vector3(95f, -22.1f, -18.8f), AXE_GUARD_OFF, 47.5f),
-                new keypoint(0.66f, new Vector3(0.03f, -0.26f, 1.20f), new Vector3(74f, -63.1f, 7.8f), AXE_GUARD_OFF, 60f),
+                new keypoint(0.28f, new Vector3(-0.81f, 0.70f, 0.30f), new Vector3(84.3f, -34.7f, -61.6f), AXE_GUARD_OFF, -32f),
+                new keypoint(0.46f, new Vector3(-0.47f, 0.34f, 1.20f), new Vector3(95f, -22.1f, -18.8f), AXE_GUARD_OFF, -30.4f),
+                new keypoint(0.66f, new Vector3(0.03f, -0.26f, 1.20f), new Vector3(74f, -63.1f, 7.8f), AXE_GUARD_OFF, 5.3f),
                 new keypoint(1.00f, AXE_GUARD_HAND, AXE_GUARD_WRIST, AXE_GUARD_OFF, 0f)
             ),
 
@@ -361,29 +367,29 @@ public class combat_anim_clip
 
             [melee_fight.ATTACK_TYPE.FISTS_LEFT_JAB] = new combat_anim_clip(
                 melee_fight.ATTACK_TYPE.FISTS_LEFT_JAB, true, 0.42f,
-                new keypoint(0.00f, FISTS_GUARD_LEFT, Vector3.zero, FISTS_GUARD_RIGHT, 0f),
+                new keypoint(0.00f, FISTS_GUARD_LEFT, Vector3.zero, FISTS_GUARD_RIGHT, 0f, FISTS_GUARD_LEFT_ELBOW_OUT),
                 new keypoint(0.22f, new Vector3(-0.08f, 0.14f, 0.16f), Vector3.zero, FISTS_GUARD_RIGHT, -8f),
                 new keypoint(0.42f, new Vector3(0.06f, 0.18f, 0.96f), Vector3.zero, FISTS_GUARD_RIGHT, 14f),
                 new keypoint(0.64f, new Vector3(0.06f, 0.18f, 0.65f), Vector3.zero, FISTS_GUARD_RIGHT, 8f),
-                new keypoint(1.00f, FISTS_GUARD_LEFT, Vector3.zero, FISTS_GUARD_RIGHT, 0f)
+                new keypoint(1.00f, FISTS_GUARD_LEFT, Vector3.zero, FISTS_GUARD_RIGHT, 0f, FISTS_GUARD_LEFT_ELBOW_OUT)
             ),
 
             [melee_fight.ATTACK_TYPE.FISTS_RIGHT_CROSS] = new combat_anim_clip(
                 melee_fight.ATTACK_TYPE.FISTS_RIGHT_CROSS, false, 0.48f,
-                new keypoint(0.00f, FISTS_GUARD_RIGHT, Vector3.zero, FISTS_GUARD_LEFT, 0f),
+                new keypoint(0.00f, FISTS_GUARD_RIGHT, Vector3.zero, FISTS_GUARD_LEFT, 0f, FISTS_GUARD_RIGHT_ELBOW_OUT),
                 new keypoint(0.28f, new Vector3(0.18f, 0.10f, -0.28f), Vector3.zero, FISTS_GUARD_LEFT, 20f),
                 new keypoint(0.48f, new Vector3(-0.04f, 0.16f, 0.98f), Vector3.zero, FISTS_GUARD_LEFT, -22f),
                 new keypoint(0.68f, new Vector3(-0.04f, 0.14f, 0.64f), Vector3.zero, FISTS_GUARD_LEFT, -12f),
-                new keypoint(1.00f, FISTS_GUARD_RIGHT, Vector3.zero, FISTS_GUARD_LEFT, 0f)
+                new keypoint(1.00f, FISTS_GUARD_RIGHT, Vector3.zero, FISTS_GUARD_LEFT, 0f, FISTS_GUARD_RIGHT_ELBOW_OUT)
             ),
 
             [melee_fight.ATTACK_TYPE.FISTS_RIGHT_HOOK] = new combat_anim_clip(
                 melee_fight.ATTACK_TYPE.FISTS_RIGHT_HOOK, false, 0.50f,
-                new keypoint(0.00f, FISTS_GUARD_RIGHT, Vector3.zero, FISTS_GUARD_LEFT, 0f),
+                new keypoint(0.00f, FISTS_GUARD_RIGHT, Vector3.zero, FISTS_GUARD_LEFT, 0f, FISTS_GUARD_RIGHT_ELBOW_OUT),
                 new keypoint(0.32f, new Vector3(0.68f, 0.14f, 0.06f), Vector3.zero, FISTS_GUARD_LEFT, 26f),
                 new keypoint(0.50f, new Vector3(-0.18f, 0.18f, 0.78f), Vector3.zero, FISTS_GUARD_LEFT, -28f),
                 new keypoint(0.68f, new Vector3(-0.42f, 0.12f, 0.36f), Vector3.zero, FISTS_GUARD_LEFT, -30f),
-                new keypoint(1.00f, FISTS_GUARD_RIGHT, Vector3.zero, FISTS_GUARD_LEFT, 0f)
+                new keypoint(1.00f, FISTS_GUARD_RIGHT, Vector3.zero, FISTS_GUARD_LEFT, 0f, FISTS_GUARD_RIGHT_ELBOW_OUT)
             )
         };
     }
