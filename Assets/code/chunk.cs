@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -39,6 +39,7 @@ public class chunk : MonoBehaviour
     {
         get
         {
+            if (generating_chunks == null) return 0;
             int count = 0;
             generating_chunks.iterate((x, z, c) =>
             {
@@ -245,7 +246,7 @@ public class chunk : MonoBehaviour
     {
         // If out of range clipping has been disabled, 
         // ensure everything has the correct enabled state
-        if (!clip_out_of_range)
+        if (!clip_out_of_range && generated_chunks != null)
             generated_chunks.iterate((xc, zc, c) =>
                 c.objects_created.iterate((x, z, w) => w.gameObject.SetActive(c.enabled)));
     }

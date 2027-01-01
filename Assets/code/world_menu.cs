@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
@@ -224,6 +224,13 @@ public class world_menu : MonoBehaviour
         var quit_header = template_header.inst(button_container);
         quit_header.text = "";
 
+        var options_button = template_button.inst(button_container);
+        options_button.GetComponentInChildren<Text>().text = "Settings";
+        options_button.onClick.AddListener(() =>
+        {
+            options_menu.open = !options_menu.open;
+        });
+
         var quit_button = template_button.inst(button_container);
         quit_button.GetComponentInChildren<Text>().text = "Quit game";
         quit_button.onClick.AddListener(() =>
@@ -245,8 +252,14 @@ public class world_menu : MonoBehaviour
 
     private void Start()
     {
+        controls.disabled = false;
         hd_camera = menu_camera.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData>();
         setup_buttons();
+    }
+
+    private void OnDestroy()
+    {
+        options_menu.open = false;
     }
 
     Text steam_friends_header;
