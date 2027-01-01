@@ -1,4 +1,4 @@
-﻿//#define LEG_DEBUG
+//#define LEG_DEBUG
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -38,6 +38,11 @@ public class leg : MonoBehaviour
     float ankle_length;
     float init_hip_scale;
     float init_knee_scale;
+    Vector3 init_hip_local_pos;
+    Vector3 init_step_centre_local_pos;
+    float stance_crouch_target = 0f;
+    Vector3 stance_foot_target = Vector3.zero;
+    bool stance_pose_active = false;
     float test_up_amt;
     float test_down_amt;
     AudioSource footstep_source;
@@ -174,9 +179,11 @@ public class leg : MonoBehaviour
         knee.transform.SetParent(transform);
         hip.transform.SetParent(transform);
 
-        // Remember the intial scales
+        // Remember the intial scales and positions for combat stance crouching
         init_hip_scale = hip.transform.localScale.y;
         init_knee_scale = knee.transform.localScale.y;
+        init_hip_local_pos = hip.localPosition;
+        init_step_centre_local_pos = step_centre.localPosition;
 
         test_up_amt = Mathf.Max(
             shin_length,
@@ -192,6 +199,36 @@ public class leg : MonoBehaviour
         footstep_source.transform.localPosition = Vector3.zero;
         footstep_source.spatialBlend = 1f; // 3D
         utils.set_default_rolloff(footstep_source, 15f);
+    }
+
+    /// <summary> Smoothly drops the hip (bending the knee via 2-bone IK) and shifts foot stance.
+    /// Inputs are in world meters (right, up, forward relative to the character). </summary>
+    public void set_stance_pose(float crouch_y_meters, Vector3 world_foot_offset)
+    {
+        stance_crouch_target = crouch_y_meters;
+        stance_foot_target = world_foot_offset;
+        stance_pose_active = true;
+    }
+
+    void update_stance_pose()
+    {
+        if (!stance_pose_active || hip == null || step_centre == null) return;
+        float t = Mathf.Clamp01(Time.unscaledDeltaTime * 10f);
+        // Convert world-meter offsets into leg local space (accounts for prefab scaling!)
+        Vector3 local_crouch = transform.InverseTransformVector(Vector3.up * stance_crouch_target);
+        Vector3 local_foot = transform.InverseTransformVector(stance_foot_target);
+        Vector3 desired_hip = init_hip_local_pos + local_crouch;
+        Vector3 desired_foot = init_step_centre_local_pos + local_foot;
+
+        Vector3 old_step_world = step_centre.position;
+        hip.localPosition = Vector3.Lerp(hip.localPosition, desired_hip, t);
+        step_centre.localPosition = Vector3.Lerp(step_centre.localPosition, desired_foot, t);
+
+        // Compensate position_last so stance stepping doesn't fake walking velocity or corrupt body_bob_amt
+        Vector3 step_shift = step_centre.position - old_step_world;
+        position_last += step_shift;
+        if (velocity.magnitude < EPS_MAG)
+            progress = Mathf.Lerp(progress, 0f, t);
     }
 
     void set_scales(float thigh_length, float shin_length)
@@ -418,6 +455,8 @@ public class leg : MonoBehaviour
 
     private void Update()
     {
+        update_stance_pose();
+
         switch (state)
         {
             case STATE.NORMAL:

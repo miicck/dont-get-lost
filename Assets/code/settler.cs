@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -132,6 +132,9 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         if (game.loading) return;
         if (!chunk.generation_complete(transform.position)) return;
 
+        // Freeze settler during impact hitstop
+        if (tick_hitstop(Time.deltaTime)) return;
+
         if (controller != null)
         {
             // Under control by a character controller
@@ -145,6 +148,15 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
 
         interaction?.interact(this);
 
+        // Periodically keep carried weapon visibly sheathed at the belt when out of combat
+        weapon_sync_timer += Time.deltaTime;
+        if (weapon_sync_timer >= 0.5f)
+        {
+            weapon_sync_timer = 0f;
+            bool in_combat = interaction is melee_fight;
+            set_held_combat_weapon(equipped_melee_weapon(), drawn: in_combat);
+        }
+
         GetComponentInChildren<facial_expression>().expression = current_expression();
     }
 
@@ -156,7 +168,132 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         return facial_expression.EXPRESSION.HAPPY;
     }
 
-    protected override void OnDestroy() => settlers.Remove(this);
+    GameObject held_combat_weapon;
+    string held_combat_weapon_name;
+    bool held_combat_weapon_drawn = false;
+    float weapon_sync_timer = 0f;
+
+    /// <summary> Finds the strongest melee weapon carried in this settler's inventory. </summary>
+    public override melee_weapon equipped_melee_weapon()
+    {
+        var child_w = base.equipped_melee_weapon();
+        if (child_w != null) return child_w;
+        if (inventory == null) return null;
+
+        melee_weapon best = null;
+        foreach (var kv in inventory.contents())
+        {
+            if (kv.Value <= 0 || kv.Key == null) continue;
+            var w = kv.Key.GetComponent<melee_weapon>();
+            if (w != null && (best == null || w.damage > best.damage))
+                best = w;
+        }
+        return best;
+    }
+
+    /// <summary> Returns the settler's right arm hand transform (which moves with arm IK swings). </summary>
+    public Transform combat_hand()
+    {
+        foreach (var a in GetComponentsInChildren<arm>())
+        {
+            if (a.hand == null) continue;
+            Vector3 delta = a.transform.position - transform.position;
+            if (Vector3.Dot(delta, transform.right) > 0f)
+                return a.hand;
+        }
+        return right_hand;
+    }
+
+    /// <summary> Returns the torso/belt transform for sheathing a weapon when out of combat. </summary>
+    public Transform belt_anchor()
+    {
+        var b = GetComponentInChildren<body>();
+        return b != null ? b.transform : transform;
+    }
+
+    /// <summary> Attaches a lightweight, visual-only mesh copy of the settler's melee weapon
+    /// either drawn in their right hand (combat) or sheathed at their belt (non-combat). </summary>
+    public void set_held_combat_weapon(melee_weapon weapon_prefab, bool drawn = true)
+    {
+        if (weapon_prefab == null)
+        {
+            if (held_combat_weapon != null)
+            {
+                Destroy(held_combat_weapon);
+                held_combat_weapon = null;
+                held_combat_weapon_name = null;
+            }
+            return;
+        }
+
+        if (held_combat_weapon != null &&
+            held_combat_weapon_name == weapon_prefab.name &&
+            held_combat_weapon_drawn == drawn)
+            return;
+
+        // Play procedural unsheath/sheath sound when transitioning between belt and hand
+        if (held_combat_weapon != null && held_combat_weapon_drawn != drawn)
+        {
+            var stance = melee_fight.stance_for_weapon(weapon_prefab);
+            if (drawn) combat_audio.play_unsheath(transform.position, stance);
+            else combat_audio.play_sheath(transform.position, stance);
+        }
+
+        if (held_combat_weapon != null) Destroy(held_combat_weapon);
+
+        Transform anchor = drawn ? combat_hand() : belt_anchor();
+        if (anchor == null) return;
+
+        held_combat_weapon_name = weapon_prefab.name;
+        held_combat_weapon_drawn = drawn;
+
+        // Build a pure visual hierarchy from the prefab's MeshFilters so networked/physics
+        // components on the item prefab never run or flicker
+        var root = new GameObject("held_combat_weapon");
+        if (drawn)
+        {
+            Vector3 grip_offset = new Vector3(0.00f, -0.04f, -0.01f) * armour_scale();
+            root.transform.position = anchor.position + anchor.TransformDirection(grip_offset);
+            root.transform.rotation = anchor.rotation * Quaternion.Euler(90f, 0f, 0f);
+        }
+        else
+        {
+            // Sheathed on the left side of the belt
+            Vector3 belt_offset = -transform.right * (0.12f * armour_scale())
+                                  + Vector3.up * (0.01f * armour_scale());
+            root.transform.position = anchor.position + belt_offset;
+            root.transform.rotation = transform.rotation * Quaternion.Euler(180f, 0f, 0f);
+        }
+
+        // Match the weapon's natural world size, scaled modestly to fit the settler
+        float target_scale = 0.75f * armour_scale();
+        foreach (var mf in weapon_prefab.GetComponentsInChildren<MeshFilter>(true))
+        {
+            var mr = mf.GetComponent<MeshRenderer>();
+            if (mr == null || mf.sharedMesh == null) continue;
+
+            var part = new GameObject(mf.name);
+            part.transform.SetParent(root.transform, false);
+            part.transform.localPosition = weapon_prefab.transform.InverseTransformPoint(mf.transform.position) * target_scale;
+            part.transform.localRotation = Quaternion.Inverse(weapon_prefab.transform.rotation) * mf.transform.rotation;
+            part.transform.localScale = mf.transform.lossyScale * target_scale;
+
+            part.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+            part.AddComponent<MeshRenderer>().sharedMaterials = mr.sharedMaterials;
+        }
+
+        // Preserve world scale when parenting under hand/belt (avoids inheriting arm stretch)
+        root.transform.SetParent(anchor, worldPositionStays: true);
+        if (drawn)
+            weapon_trail.attach_to_weapon(root.transform, melee_fight.stance_for_weapon(weapon_prefab));
+        held_combat_weapon = root;
+    }
+
+    protected override void OnDestroy()
+    {
+        set_held_combat_weapon(null);
+        settlers.Remove(this);
+    }
 
     //#################//
     // ICanEquipArmour //

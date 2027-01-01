@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -42,6 +42,8 @@ public class arm : MonoBehaviour, IArmController
     IArmController _controller;
 
     public float total_length => bicep_length + forearm_length;
+    public float bicep_ratio => total_length > 1e-4f ? bicep_length / total_length : 0.5f;
+    public float forearm_ratio => total_length > 1e-4f ? forearm_length / total_length : 0.5f;
     public float extension => (hand.position - shoulder.position).magnitude / total_length;
     public float in_front_amount => Vector3.Dot(hand.position - shoulder.position, shoulder.forward) / total_length;
 
@@ -54,6 +56,9 @@ public class arm : MonoBehaviour, IArmController
 
     Transform initial_shoulder;
     Transform initial_elbow;
+    float elbow_side = 1f;
+    int external_control_frame = -1;
+    readonly List<Mesh> runtime_forearm_meshes = new List<Mesh>();
 
     //#########//
     // Methods //
@@ -61,6 +66,9 @@ public class arm : MonoBehaviour, IArmController
 
     private void Update()
     {
+        // Skip default leg-swing update on frames driven directly by combat/external IK
+        if (Time.frameCount - external_control_frame <= 1) return;
+
         // Run the controller
         controller.control_arm(this);
     }
@@ -106,18 +114,43 @@ public class arm : MonoBehaviour, IArmController
         shoulder = shoulder_new;
 
         // Create a new elbow object with
-        //  rotation so that down points towards hand
+        // rotation so that down points towards hand
+        Transform raw_elbow = elbow;
         Transform elbow_new = new GameObject("elbow").transform;
-        elbow_new.position = elbow.position;
-        Vector3 elbow_up = elbow.position - hand.position;
+        elbow_new.position = raw_elbow.position;
+        Vector3 elbow_up = raw_elbow.position - hand.position;
         Vector3 elbow_forward = Vector3.Cross(right, elbow_up);
         elbow_new.rotation = Quaternion.LookRotation(elbow_forward, elbow_up);
         elbow_new.SetParent(transform);
-        elbow.SetParent(elbow_new);
+
+        float orig_forearm_length = (hand.position - elbow_new.position).magnitude;
+
+        // Reparent hand directly under elbow_new BEFORE scaling the forearm mesh so hand/weapons stay uniform scale
+        hand.transform.SetParent(elbow_new, worldPositionStays: true);
+
+        // Trim the settler's over-long forearm (original FBX had no hands so the forearm ran to fingertip length,
+        // and its rounded tip mesh had a stub-ball bulge extending past the hand pivot).
+        bool is_settler = GetComponentInParent<settler>() != null;
+        float forearm_scale = is_settler ? 0.66f : 1.0f;
+        float forearm_mesh_scale = is_settler ? 0.62f : 1.0f;
+        if (Mathf.Abs(forearm_scale - 1f) > 1e-3f)
+        {
+            Transform forearm_holder = new GameObject("forearm_mesh_scale").transform;
+            forearm_holder.SetParent(elbow_new, false);
+            raw_elbow.SetParent(forearm_holder, worldPositionStays: true);
+            forearm_holder.localScale = new Vector3(1f, forearm_mesh_scale, 1f);
+            hand.position = elbow_new.position - elbow_new.up * (orig_forearm_length * forearm_scale);
+            taper_forearm_wrist(raw_elbow, elbow_new, orig_forearm_length * forearm_scale);
+        }
+        else
+        {
+            raw_elbow.SetParent(elbow_new, worldPositionStays: true);
+        }
+
         elbow = elbow_new;
 
         bicep_length = (elbow.position - shoulder.position).magnitude;
-        forearm_length = (hand.position - elbow.position).magnitude;
+        forearm_length = orig_forearm_length * forearm_scale;
 
         // Record the initial shoulder location + rotation
         initial_shoulder = new GameObject("initial_shoulder").transform;
@@ -131,8 +164,116 @@ public class arm : MonoBehaviour, IArmController
         initial_elbow.position = elbow.position;
         initial_elbow.SetParent(transform);
 
-        // Ensure parenting is correct
-        hand.transform.SetParent(elbow);
+        // Remember whether this is a right (+1) or left (-1) arm for a stable elbow pole vector
+        character owner = GetComponentInParent<character>();
+        Vector3 body_center = owner != null ? owner.transform.position
+            : (transform.parent != null ? transform.parent.position : transform.position);
+        elbow_side = Vector3.Dot(shoulder.position - body_center, initial_shoulder.right) >= 0f ? 1f : -1f;
+    }
+
+    /// <summary> Smoothly tapers the lower half of the settler's forearm mesh into an oval wrist,
+    /// removing the built-in rounded stub-ball bulge from human_new.fbx without modifying the FBX asset. </summary>
+    void taper_forearm_wrist(Transform raw_elbow, Transform elbow_frame, float wrist_dist)
+    {
+        if (raw_elbow == null || wrist_dist < 1e-3f) return;
+
+        foreach (var mf in raw_elbow.GetComponentsInChildren<MeshFilter>())
+        {
+            if (mf.sharedMesh == null || !mf.sharedMesh.isReadable) continue;
+
+            Mesh cloned = Instantiate(mf.sharedMesh);
+            Vector3[] verts = cloned.vertices;
+            if (verts == null || verts.Length == 0) { Destroy(cloned); continue; }
+
+            // 1. Measure the natural upper-forearm cross-section radius (immune to FBX scale)
+            float r_ref = 0f;
+            int r_count = 0;
+            for (int i = 0; i < verts.Length; ++i)
+            {
+                Vector3 wp = mf.transform.TransformPoint(verts[i]);
+                Vector3 rel = wp - elbow_frame.position;
+                float ly = Vector3.Dot(rel, elbow_frame.up);
+                float u = -ly / wrist_dist;
+                if (u >= 0.12f && u <= 0.45f)
+                {
+                    float lx = Vector3.Dot(rel, elbow_frame.right);
+                    float lz = Vector3.Dot(rel, elbow_frame.forward);
+                    r_ref += Mathf.Sqrt(lx * lx + lz * lz);
+                    r_count++;
+                }
+            }
+            if (r_count == 0) { Destroy(cloned); continue; }
+            r_ref /= r_count;
+
+            // 2. Smoothly taper the lower forearm (u: 0.25 -> 1.0) into a sleek oval wrist
+            //    (thinner in palm-to-back X, slightly wider in thumb-to-pinky Z) and remove the end bulge
+            for (int i = 0; i < verts.Length; ++i)
+            {
+                Vector3 wp = mf.transform.TransformPoint(verts[i]);
+                Vector3 rel = wp - elbow_frame.position;
+                float ly = Vector3.Dot(rel, elbow_frame.up);
+                float u = Mathf.Clamp01(-ly / wrist_dist);
+                if (u <= 0.25f) continue;
+
+                float t = Mathf.SmoothStep(0f, 1f, (u - 0.25f) / 0.75f);
+                float lx = Vector3.Dot(rel, elbow_frame.right);
+                float lz = Vector3.Dot(rel, elbow_frame.forward);
+
+                // Clamp any stub-ball bulge smoothly inside a wrist oval matched to the hand base
+                float max_rx = r_ref * Mathf.Lerp(1.05f, 0.64f, t);
+                float max_rz = r_ref * Mathf.Lerp(1.05f, 0.86f, t);
+                float ellip = Mathf.Sqrt((lx / max_rx) * (lx / max_rx) + (lz / max_rz) * (lz / max_rz));
+                if (ellip > 1f)
+                {
+                    lx /= ellip;
+                    lz /= ellip;
+                }
+
+                // Gentle overall inward taper on the lower third so inner vertices blend smoothly too
+                float soft_taper = Mathf.Lerp(1f, 0.94f, t * t);
+                lx *= soft_taper;
+                lz *= soft_taper;
+
+                Vector3 new_wp = elbow_frame.position
+                    + elbow_frame.right * lx
+                    + elbow_frame.up * ly
+                    + elbow_frame.forward * lz;
+                verts[i] = mf.transform.InverseTransformPoint(new_wp);
+            }
+
+            cloned.vertices = verts;
+            cloned.RecalculateNormals();
+            cloned.RecalculateBounds();
+            mf.sharedMesh = cloned;
+            runtime_forearm_meshes.Add(cloned);
+        }
+    }
+
+    private void OnDestroy()
+    {
+        for (int i = 0; i < runtime_forearm_meshes.Count; ++i)
+            if (runtime_forearm_meshes[i] != null) Destroy(runtime_forearm_meshes[i]);
+        runtime_forearm_meshes.Clear();
+    }
+
+    /// <summary> Smoothly returns the arm and wrist to their natural resting pose. </summary>
+    public void return_to_rest(float degrees_per_sec = 360f)
+    {
+        if (initial_shoulder == null || initial_elbow == null) return;
+        external_control_frame = Time.frameCount;
+        controller = null;
+        utils.rotate_towards(shoulder, initial_shoulder.rotation, Time.unscaledDeltaTime * degrees_per_sec);
+        elbow.position = shoulder.position - shoulder.up * bicep_length;
+        utils.rotate_towards(elbow, initial_elbow.rotation, Time.unscaledDeltaTime * degrees_per_sec);
+        if (hand != null)
+            hand.localRotation = Quaternion.Slerp(hand.localRotation, Quaternion.identity, Time.unscaledDeltaTime * 12f);
+    }
+
+    /// <summary> Rotates the wrist/hand joint relative to the forearm (for dynamic sword/axe angles). </summary>
+    public void set_wrist_rotation(Quaternion local_rot)
+    {
+        if (hand != null)
+            hand.localRotation = local_rot;
     }
 
     /// <summary> The arm follows the leg, so it looks like we're running </summary>
@@ -154,62 +295,160 @@ public class arm : MonoBehaviour, IArmController
         utils.rotate_towards(elbow, Quaternion.LookRotation(elbow_forward, initial_elbow.up), Time.deltaTime * 360f);
     }
 
-    /// <summary> The arm grabs grab_position. Maths is 
-    /// simmilar to <see cref="leg.solve_leg"/> </summary>
-    public void update_to_grab(Vector3 to_grab)
+    /// <summary> The arm grabs grab_position using 2-bone IK with a smooth circular anatomical elbow pole,
+    /// optional manual elbow In/Out swivel (degrees), and physical shoulder + elbow joint limits. </summary>
+    public void update_to_grab(Vector3 to_grab, float elbow_out_deg = 0f)
     {
+        external_control_frame = Time.frameCount;
         Vector3 dvec = to_grab - shoulder.position;
         float d = dvec.magnitude;
+        if (d < 1e-4f) return;
 
-        Vector3 shoulder_elbow;
-        Vector3 elbow_bend_dir = Vector3.Cross(initial_shoulder.right, dvec.normalized);
+        Vector3 dir = dvec / d;
 
         float a = bicep_length;
         float b = forearm_length;
+        // Physical elbow hinge limits: min flexion angle ~32 deg (cos=0.848), max extension ~170 deg (0.985*(a+b))
+        float min_flex_d = Mathf.Sqrt(Mathf.Max(0f, a * a + b * b - 2f * a * b * 0.848f));
+        float min_reach = Mathf.Max(Mathf.Abs(a - b) + 0.01f * (a + b), min_flex_d);
+        float max_reach = 0.985f * (a + b);
+        float d_clamped = Mathf.Clamp(d, min_reach, max_reach);
 
-        if (d > a + b) // Overstretched
+        // Shoulder-local target direction for dynamic anatomical elbow pole
+        float ly = Vector3.Dot(dir, initial_shoulder.up);
+        float lz = Vector3.Dot(dir, initial_shoulder.forward);
+
+        // Low/mid pole matches resting/sword/T-pose angles; raising the arm overhead smoothly swings
+        // the elbow pole outward & slightly forward in a circular arc instead of flipping over backward
+        Vector3 low_pole = (-initial_shoulder.up - initial_shoulder.forward * 0.45f + initial_shoulder.right * (elbow_side * 0.12f)).normalized;
+        Vector3 high_pole = (initial_shoulder.right * (elbow_side * 0.78f) - initial_shoulder.up * 0.42f + initial_shoulder.forward * 0.48f).normalized;
+        float high_blend = Mathf.SmoothStep(0f, 1f, (ly - 0.15f) / 0.55f);
+        Vector3 pole = Vector3.Slerp(low_pole, high_pole, high_blend);
+
+        // When reaching behind the torso, flare the elbow smoothly outward around the ribs
+        float back_blend = Mathf.SmoothStep(0f, 1f, (-lz - 0.25f) / 0.55f);
+        if (back_blend > 1e-3f)
         {
-            shoulder_elbow = dvec * a / (a + b);
+            Vector3 back_pole = (initial_shoulder.right * (elbow_side * 0.65f) - initial_shoulder.up * 0.65f - initial_shoulder.forward * 0.38f).normalized;
+            pole = Vector3.Slerp(pole, back_pole, back_blend * 0.6f);
+        }
+
+        Vector3 elbow_bend_dir = pole - Vector3.Dot(pole, dir) * dir;
+        if (elbow_bend_dir.sqrMagnitude < 1e-4f)
+        {
+            Vector3 fallback = initial_shoulder.right * elbow_side;
+            elbow_bend_dir = fallback - Vector3.Dot(fallback, dir) * dir;
+        }
+        elbow_bend_dir.Normalize();
+
+        // Optional manual elbow In/Out swivel around the shoulder->hand axis (+ = outward/up, - = inward/tucked)
+        if (Mathf.Abs(elbow_out_deg) > 1e-3f)
+        {
+            elbow_bend_dir = (Quaternion.AngleAxis(elbow_side * elbow_out_deg, dir) * elbow_bend_dir).normalized;
+        }
+
+        // Exact signed Law of Cosines for ideal 2-bone elbow position
+        float d1 = (d_clamped * d_clamped + a * a - b * b) / (2f * d_clamped);
+        float lambda = Mathf.Sqrt(Mathf.Max(0f, a * a - d1 * d1));
+        Vector3 bicep_dir = (d1 * dir + lambda * elbow_bend_dir).normalized;
+
+        // Enforce physical shoulder joint limits on bicep direction in initial_shoulder space
+        float bx = Vector3.Dot(bicep_dir, initial_shoulder.right);
+        float by = Vector3.Dot(bicep_dir, initial_shoulder.up);
+        float bz = Vector3.Dot(bicep_dir, initial_shoulder.forward);
+        bool shoulder_clamped = false;
+
+        // 1. Backward extension limit: stricter overhead (~20 deg back) than low (~51 deg back)
+        float min_bz = Mathf.Lerp(-0.78f, -0.35f, Mathf.SmoothStep(0f, 1f, (by - 0.15f) / 0.50f));
+        if (bz < min_bz)
+        {
+            bz = min_bz;
+            float rem = Mathf.Sqrt(Mathf.Max(0f, 1f - bz * bz));
+            float xy_mag = Mathf.Sqrt(bx * bx + by * by);
+            if (xy_mag > 1e-4f) { bx = bx / xy_mag * rem; by = by / xy_mag * rem; }
+            else { bx = elbow_side * rem; by = 0f; }
+            shoulder_clamped = true;
+        }
+
+        // 2. Torso clearance limit: elbow cannot clip inward through the ribs/back behind the frontal plane
+        float out_x = bx * elbow_side;
+        if (bz < 0.20f && out_x < -0.22f)
+        {
+            bx = -0.22f * elbow_side;
+            float rem = Mathf.Sqrt(Mathf.Max(0f, 1f - bx * bx));
+            float yz_mag = Mathf.Sqrt(by * by + bz * bz);
+            if (yz_mag > 1e-4f) { by = by / yz_mag * rem; bz = bz / yz_mag * rem; }
+            else { by = -rem; bz = 0f; }
+            shoulder_clamped = true;
+        }
+
+        if (shoulder_clamped)
+        {
+            bicep_dir = (initial_shoulder.right * bx + initial_shoulder.up * by + initial_shoulder.forward * bz).normalized;
+        }
+
+        elbow.position = shoulder.position + bicep_dir * a;
+        Vector3 ref_right = Vector3.Cross(dir, elbow_bend_dir);
+        Vector3 target_pos;
+        Vector3 right;
+
+        if (!shoulder_clamped)
+        {
+            target_pos = shoulder.position + dir * d_clamped;
+            right = ref_right;
         }
         else
         {
-            // Work out lambda
-            float lambda = d * d + b * b - a * a;
+            // Keep forearm physically hinged at the elbow (32..172 deg) when shoulder hits its physical limit
+            Vector3 fore_raw = to_grab - elbow.position;
+            Vector3 fore_dir = fore_raw.sqrMagnitude > 1e-5f ? fore_raw.normalized : bicep_dir;
 
-            if (Mathf.Abs(d) < 1e-4f) return;
-            lambda = b * b - lambda * lambda / (4 * d * d);
+            // Clamp inner angle between (-bicep_dir) and fore_dir to [32 deg, 172 deg]
+            float cos_ang = Vector3.Dot(-bicep_dir, fore_dir);
+            const float COS_MIN_ANGLE = 0.848f;  // 32 deg min flexion
+            const float COS_MAX_ANGLE = -0.990f; // 172 deg max extension
+            if (cos_ang > COS_MIN_ANGLE || cos_ang < COS_MAX_ANGLE)
+            {
+                float clamped_cos = Mathf.Clamp(cos_ang, COS_MAX_ANGLE, COS_MIN_ANGLE);
+                float clamped_sin = Mathf.Sqrt(Mathf.Max(0f, 1f - clamped_cos * clamped_cos));
+                Vector3 perp = fore_dir - Vector3.Dot(fore_dir, -bicep_dir) * (-bicep_dir);
+                if (perp.sqrMagnitude < 1e-4f)
+                    perp = -elbow_bend_dir - Vector3.Dot(-elbow_bend_dir, bicep_dir) * bicep_dir;
+                fore_dir = (-bicep_dir * clamped_cos + perp.normalized * clamped_sin).normalized;
+            }
 
-            if (lambda < 0) return;
-            lambda = Mathf.Sqrt(lambda);
+            target_pos = elbow.position + fore_dir * b;
 
-            // Work out d1
-            float d1 = a * a - lambda * lambda;
-
-            if (d1 < 0) return;
-            d1 = Mathf.Sqrt(d1);
-
-            shoulder_elbow = d1 * dvec.normalized +
-                lambda * elbow_bend_dir;
+            // Recompute hinge right vector consistently without flipping hemisphere
+            Vector3 bend_plane_n = Vector3.Cross(fore_dir, bicep_dir);
+            if (bend_plane_n.sqrMagnitude > 1e-4f)
+            {
+                bend_plane_n.Normalize();
+                right = Vector3.Dot(bend_plane_n, ref_right) >= 0f ? bend_plane_n : -bend_plane_n;
+            }
+            else
+            {
+                right = ref_right;
+            }
         }
-
-        elbow.position = shoulder.position + shoulder_elbow;
-        Vector3 right = Vector3.Cross(dvec, elbow_bend_dir);
 
         Vector3 shoulder_up = shoulder.position - elbow.position;
         Vector3 sholder_fw = Vector3.Cross(right, shoulder_up);
-        shoulder.rotation = Quaternion.LookRotation(sholder_fw, shoulder_up);
+        if (sholder_fw.sqrMagnitude > 1e-6f)
+            shoulder.rotation = Quaternion.LookRotation(sholder_fw, shoulder_up);
 
-        Vector3 elbow_up = elbow.position - to_grab;
+        Vector3 elbow_up = elbow.position - target_pos;
         Vector3 elbow_fw = Vector3.Cross(right, elbow_up);
-        elbow.rotation = Quaternion.LookRotation(elbow_fw, elbow_up);
-
+        if (elbow_fw.sqrMagnitude > 1e-6f)
+            elbow.rotation = Quaternion.LookRotation(elbow_fw, elbow_up);
     }
 
     public Vector3 nearest_in_reach(Vector3 target)
     {
         Vector3 dvec = target - shoulder.transform.position;
-        if (dvec.magnitude > total_length)
-            dvec = dvec.normalized * total_length;
+        float max_reach = 0.985f * total_length;
+        if (dvec.magnitude > max_reach)
+            dvec = dvec.normalized * max_reach;
         return dvec + shoulder.transform.position;
     }
 

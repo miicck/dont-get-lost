@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -265,6 +265,31 @@ public class character : networked,
             play_idle_sounds();
     }
 
+    //#########//
+    // HITSTOP //
+    //#########//
+
+    float hitstop_timer = 0f;
+    public bool in_hitstop => hitstop_timer > 0f;
+
+    /// <summary> Briefly freeze this character on impact for weighty hitstop. </summary>
+    public void apply_hitstop(float duration)
+    {
+        if (duration > hitstop_timer)
+            hitstop_timer = duration;
+    }
+
+    /// <summary> Ticks hitstop timer; returns true while character is frozen. </summary>
+    public bool tick_hitstop(float dt)
+    {
+        if (hitstop_timer <= 0f) return false;
+        hitstop_timer = Mathf.Max(0f, hitstop_timer - dt);
+        return hitstop_timer > 0f;
+    }
+
+    /// <summary> Returns an equipped melee weapon (e.g. sword in hand), if any. </summary>
+    public virtual melee_weapon equipped_melee_weapon() => GetComponentInChildren<melee_weapon>();
+
     protected virtual void Update()
     {
         // Characters are controlled by the authority client
@@ -275,6 +300,9 @@ public class character : networked,
 
         // Don't do anything if dead
         if (is_dead) return;
+
+        // Freeze character movement/AI during impact hitstop
+        if (tick_hitstop(Time.deltaTime)) return;
 
         controller?.control(this);
     }
@@ -408,8 +436,13 @@ public class character : networked,
 
     public void take_damage(int damage)
     {
-        var hm = hit_marker.create("-" + damage);
-        hm.transform.position = transform.position + transform.up * height;
+        // Stagger hit marker position & shorten lifetime so group brawls stay readable
+        Color marker_color = (this is settler) ? new Color(1f, 0.35f, 0.35f) : Color.white;
+        float marker_scale = damage >= 25 ? 1.15f : 0.95f;
+        var hm = hit_marker.create("-" + damage, timeout: 1.0f, color: marker_color, scale: marker_scale);
+        hm.transform.position = transform.position +
+            transform.up * (height + Random.Range(0f, 0.25f)) +
+            transform.right * Random.Range(-0.35f, 0.35f);
         awareness.value = 100;
         play_random_sound(character_sound.TYPE.INJURY);
         health.value -= damage;
