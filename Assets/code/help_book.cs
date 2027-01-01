@@ -34,6 +34,8 @@ public static class help_book
         }
     }
 
+    public static bool opened_from_options = false;
+
     public static bool open
     {
         get => open_topic != null;
@@ -46,8 +48,11 @@ public static class help_book
                 // Open the root topic
                 open_topic = root_topic;
             else
+            {
                 // Close the current topic
+                opened_from_options = false;
                 open_topic = null;
+            }
         }
     }
 
@@ -84,22 +89,35 @@ public static class help_book
                     // Starts disabled
                     _ui.gameObject.SetActive(false);
 
-                    // Setup the menu close action
-                    var close_button = _ui.find_child_recursive("HelpBookClose").GetComponentInChildren<UnityEngine.UI.Button>();
-                    close_button.onClick.AddListener(() => { player.current?.force_interaction(null); });
-
-                    // Setup the back action
-                    var back_button = _ui.find_child_recursive("HelpBookBack").GetComponentInChildren<UnityEngine.UI.Button>();
-                    if (parent == null)
-                        back_button.gameObject.SetActive(false);
-                    else
-                        back_button.onClick.AddListener(() => { open_topic = parent; });
+                    // Hide the small top-corner buttons in favor of consistent bottom Back / Close buttons
+                    var legacy_close = _ui.find_child_recursive("HelpBookClose");
+                    if (legacy_close != null) legacy_close.gameObject.SetActive(false);
+                    var legacy_back = _ui.find_child_recursive("HelpBookBack");
+                    if (legacy_back != null) legacy_back.gameObject.SetActive(false);
 
                     // Set the content title/text
                     _ui.find_child_recursive("ContentTitle").GetComponent<UnityEngine.UI.Text>().text = title;
                     
                     // Find template subtopic button
                     var button_template = _ui.find_child_recursive("SubtopicButton").GetComponent<UnityEngine.UI.Button>();
+
+                    // Add consistent bottom "Close" and "Back" buttons matching options_menu
+                    _nav_close = create_bottom_button(button_template, _ui, "HelpNavClose", "Close",
+                        () => { player.current?.force_interaction(null); });
+
+                    if (parent == null)
+                    {
+                        _nav_back = create_bottom_button(button_template, _ui, "HelpNavBack", "Back", () =>
+                        {
+                            opened_from_options = false;
+                            player.current?.force_interaction(new player.options_menu_interaction());
+                        });
+                    }
+                    else
+                    {
+                        _nav_back = create_bottom_button(button_template, _ui, "HelpNavBack", "Back",
+                            () => { open_topic = parent; });
+                    }
 
                     // Setup subtopic buttons (alphabetical order)
                     var subtopics = new List<topic>(_children.Values);
@@ -120,6 +138,16 @@ public static class help_book
                     Object.Destroy(button_template.gameObject);
                 }
 
+                // Position bottom Back / Close buttons consistently (centered Close when Back is hidden)
+                bool show_back = parent != null || opened_from_options;
+                if (_nav_back != null)
+                {
+                    _nav_back.gameObject.SetActive(show_back);
+                    _nav_back.anchoredPosition = new Vector2(-100f, -8f);
+                }
+                if (_nav_close != null)
+                    _nav_close.anchoredPosition = new Vector2(show_back ? 100f : 0f, -8f);
+
                 // Update content text
                 _ui.find_child_recursive("ContentText").GetComponent<UnityEngine.UI.Text>().text = generator();
 
@@ -127,6 +155,34 @@ public static class help_book
             }
         }
         RectTransform _ui;
+        RectTransform _nav_back;
+        RectTransform _nav_close;
+
+        static RectTransform create_bottom_button(
+            UnityEngine.UI.Button template, RectTransform parent_rt,
+            string name, string label, UnityEngine.Events.UnityAction on_click)
+        {
+            var btn = template.inst(parent_rt);
+            btn.gameObject.name = name;
+            var rt = btn.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0f);
+            rt.anchorMax = new Vector2(0.5f, 0f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.sizeDelta = new Vector2(180f, 32f);
+
+            var txt = btn.GetComponentInChildren<UnityEngine.UI.Text>();
+            if (txt != null)
+            {
+                txt.text = label;
+                txt.fontSize = 20;
+                txt.color = Color.black;
+                txt.alignment = TextAnchor.MiddleCenter;
+            }
+
+            btn.onClick = new UnityEngine.UI.Button.ButtonClickedEvent();
+            btn.onClick.AddListener(on_click);
+            return rt;
+        }
 
         public bool open
         {
