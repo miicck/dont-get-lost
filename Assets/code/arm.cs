@@ -218,6 +218,8 @@ public class arm : MonoBehaviour, IArmController
     void setup_procedural_hand(character owner)
     {
         if (hand == null || procedural_hand != null) return;
+        // Align hand transform straight with the forearm (clears Blender FBX 90-deg local rotation)
+        hand.localRotation = Quaternion.identity;
         bool is_right = elbow_side > 0f;
         float palm_sign = is_right ? -1f : 1f;
         float char_scale = owner != null ? Mathf.Max(owner.transform.lossyScale.y, 1e-3f) : 1f;
