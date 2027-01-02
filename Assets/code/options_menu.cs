@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -195,7 +195,11 @@ public class options_menu : MonoBehaviour
         if (!global_volume.profile.TryGet(out fog))
             throw new System.Exception("Global volume has no fog override!");
 
+#if UNITY_2022_2_OR_NEWER
+        UnityEngine.Rendering.HighDefinition.ScreenSpaceAmbientOcclusion ao;
+#else
         UnityEngine.Rendering.HighDefinition.AmbientOcclusion ao;
+#endif
         if (!global_volume.profile.TryGet(out ao))
             throw new System.Exception("Global volume has no ambient occlusion override!");
 

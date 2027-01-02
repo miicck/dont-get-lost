@@ -1,4 +1,4 @@
-﻿//#define LEG_DEBUG
+//#define LEG_DEBUG
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -23,10 +23,15 @@ public class leg : MonoBehaviour
     public float max_step_length_boost = 1f;
     public float max_boost_at_speed = player.BASE_SPEED;
     public float max_leg_stretch = 1.5f;
+    public bool use_procedural_mesh = true;
+    public float leg_muscle = 0.25f;
 
     public Vector3 velocity { get; private set; }
     public float progress { get; private set; }
     public Vector3 ground_normal { get; private set; }
+    public float current_shorts_world_radius =>
+        (measured_leg_radius > 0f ? measured_leg_radius : thigh_length * 0.165f)
+        * 1.12f * (0.98f + Mathf.Clamp01(leg_muscle) * 0.66f * 0.34f);
     Transform step_centre;
     Vector3 position_last;
     Vector3 step_direction;
@@ -38,6 +43,21 @@ public class leg : MonoBehaviour
     float ankle_length;
     float init_hip_scale;
     float init_knee_scale;
+    Vector3 init_hip_local_pos;
+    Vector3 init_step_centre_local_pos;
+    Transform knee_joint;
+    Quaternion init_hip_rot_bind;
+    Vector3 init_knee_local_pos_bind;
+    Quaternion init_knee_rot_bind;
+    float measured_leg_radius = -1f;
+    Material cached_leg_skin_mat;
+    Material cached_shorts_mat;
+    GameObject procedural_leg_go;
+    GameObject procedural_shorts_go;
+    readonly List<Mesh> runtime_leg_meshes = new List<Mesh>();
+    float stance_crouch_target = 0f;
+    Vector3 stance_foot_target = Vector3.zero;
+    bool stance_pose_active = false;
     float test_up_amt;
     float test_down_amt;
     AudioSource footstep_source;
@@ -128,6 +148,16 @@ public class leg : MonoBehaviour
         Vector3 forward = Vector3.Cross(right, Vector3.up);
         utils.align_axes(transform, Quaternion.LookRotation(forward, Vector3.up));
 
+        // Raise the settler's knee pivot to a natural ~48% thigh / 52% shin ratio
+        // (in human_new.fbx the knee sits noticeably low on the leg)
+        bool is_settler = GetComponentInParent<settler>() != null;
+        bool use_proc_settler = is_settler && use_procedural_mesh;
+        if (use_proc_settler)
+        {
+            float fwd_kink = Mathf.Max(Vector3.Dot(knee.position - hip.position, knee_bend_dir), 0.025f * whole_leg.magnitude);
+            knee.position = hip.position + whole_leg * 0.48f + knee_bend_dir * fwd_kink;
+        }
+
         // Desired orientation of thigh
         Vector3 thigh_up = (hip.position - knee.position).normalized;
         Vector3 thigh_forward = Vector3.Cross(transform.right, thigh_up).normalized;
@@ -137,19 +167,21 @@ public class leg : MonoBehaviour
         Vector3 shin_forward = Vector3.Cross(transform.right, shin_up).normalized;
 
         // Reorient the hip so that hip.down points to the knee
+        Transform raw_hip = hip;
         var new_hip = new GameObject("hip").transform;
-        new_hip.position = hip.position;
+        new_hip.position = raw_hip.position;
         new_hip.SetParent(transform);
         new_hip.rotation = Quaternion.LookRotation(thigh_forward, thigh_up);
-        hip.SetParent(new_hip);
+        raw_hip.SetParent(new_hip);
         hip = new_hip;
 
         // Reorient the knee so that knee.down points to the ankle
+        Transform raw_knee = knee;
         var new_knee = new GameObject("knee").transform;
-        new_knee.position = knee.position;
+        new_knee.position = raw_knee.position;
         new_knee.SetParent(transform);
         new_knee.rotation = Quaternion.LookRotation(shin_forward, shin_up);
-        knee.SetParent(new_knee);
+        raw_knee.SetParent(new_knee);
         knee = new_knee;
 
         // Work out the lengths of the various parts of the leg
@@ -174,9 +206,21 @@ public class leg : MonoBehaviour
         knee.transform.SetParent(transform);
         hip.transform.SetParent(transform);
 
-        // Remember the intial scales
+        // Remember the intial scales and positions for combat stance crouching & live procedural rebuilds
         init_hip_scale = hip.transform.localScale.y;
         init_knee_scale = knee.transform.localScale.y;
+        init_hip_local_pos = hip.localPosition;
+        init_step_centre_local_pos = step_centre.localPosition;
+        init_hip_rot_bind = hip.localRotation;
+        init_knee_local_pos_bind = knee.localPosition;
+        init_knee_rot_bind = knee.localRotation;
+
+        // Replace settler's rigid overlapping thigh/shin cylinders with a single continuous GPU-skinned
+        // procedural leg + matching shorts sleeve driven by hip, corrective half-angle knee_joint, and knee.
+        if (use_proc_settler)
+        {
+            setup_procedural_skinned_leg(raw_hip, raw_knee);
+        }
 
         test_up_amt = Mathf.Max(
             shin_length,
@@ -192,6 +236,250 @@ public class leg : MonoBehaviour
         footstep_source.transform.localPosition = Vector3.zero;
         footstep_source.spatialBlend = 1f; // 3D
         utils.set_default_rolloff(footstep_source, 15f);
+    }
+
+    void LateUpdate()
+    {
+        sync_knee_joint();
+    }
+
+    void sync_knee_joint()
+    {
+        if (knee_joint == null || hip == null || knee == null) return;
+        knee_joint.position = knee.position;
+        knee_joint.rotation = Quaternion.Slerp(hip.rotation, knee.rotation, 0.5f);
+    }
+
+    void setup_procedural_skinned_leg(Transform raw_hip, Transform raw_knee)
+    {
+        float fallback_r = thigh_length * 0.165f;
+        measured_leg_radius = procedural_limb.measure_segment_radius(raw_hip, hip, thigh_length, fallback_r);
+
+        // Grab live skin material from shin (raw_knee) and shorts material from thigh (raw_hip)
+        Renderer orig_shin_rend = raw_knee != null ? raw_knee.GetComponentInChildren<Renderer>() : null;
+        Renderer orig_thigh_rend = raw_hip != null ? raw_hip.GetComponentInChildren<Renderer>() : null;
+
+        cached_leg_skin_mat = orig_shin_rend != null ? orig_shin_rend.sharedMaterial : Resources.Load<Material>("materials/standard_shader/skin");
+        cached_shorts_mat = orig_thigh_rend != null ? orig_thigh_rend.sharedMaterial : Resources.Load<Material>("materials/standard_shader/wood_darker");
+
+        Color? init_skin_tint = null;
+        if (orig_shin_rend != null)
+        {
+            var s = orig_shin_rend.GetComponent<skin>();
+            if (s != null) init_skin_tint = s.color;
+        }
+        Color? init_shorts_tint = null;
+        if (orig_thigh_rend != null)
+            init_shorts_tint = utils.get_color(orig_thigh_rend.material);
+
+        knee_joint = new GameObject("knee_joint").transform;
+        knee_joint.SetParent(transform, false);
+        sync_knee_joint();
+
+        build_or_replace_procedural_leg(init_skin_tint, init_shorts_tint, orig_thigh_rend);
+
+        disable_limb_renderers(raw_hip);
+        disable_limb_renderers(raw_knee);
+        disable_limb_renderers(ankle);
+    }
+
+    void build_or_replace_procedural_leg(Color? skin_tint, Color? shorts_tint, Renderer replace_bottom_entry = null)
+    {
+        if (measured_leg_radius <= 0f || hip == null || knee == null || knee_joint == null || ankle == null) return;
+
+        // Briefly restore bind pose so bindposes stay exact even when rebuilding live during a stance
+        Vector3 saved_h_pos = hip.localPosition;
+        Quaternion saved_h_rot = hip.localRotation;
+        Vector3 saved_h_scale = hip.localScale;
+        Vector3 saved_k_pos = knee.localPosition;
+        Quaternion saved_k_rot = knee.localRotation;
+        Vector3 saved_k_scale = knee.localScale;
+
+        hip.localPosition = init_hip_local_pos;
+        hip.localRotation = init_hip_rot_bind;
+        hip.localScale = new Vector3(saved_h_scale.x, init_hip_scale, saved_h_scale.z);
+        knee.localPosition = init_knee_local_pos_bind;
+        knee.localRotation = init_knee_rot_bind;
+        knee.localScale = new Vector3(saved_k_scale.x, init_knee_scale, saved_k_scale.z);
+        sync_knee_joint();
+
+        Renderer prev_shorts_rend = replace_bottom_entry;
+        if (procedural_shorts_go != null)
+        {
+            var old_s = procedural_shorts_go.GetComponent<SkinnedMeshRenderer>();
+            if (old_s != null)
+            {
+                if (prev_shorts_rend == null) prev_shorts_rend = old_s;
+                if (old_s.sharedMesh != null)
+                {
+                    runtime_leg_meshes.Remove(old_s.sharedMesh);
+                    Destroy(old_s.sharedMesh);
+                }
+            }
+            Destroy(procedural_shorts_go);
+            procedural_shorts_go = null;
+        }
+        if (procedural_leg_go != null)
+        {
+            var old_l = procedural_leg_go.GetComponent<SkinnedMeshRenderer>();
+            if (old_l != null && old_l.sharedMesh != null)
+            {
+                runtime_leg_meshes.Remove(old_l.sharedMesh);
+                Destroy(old_l.sharedMesh);
+            }
+            Destroy(procedural_leg_go);
+            procedural_leg_go = null;
+        }
+
+        float leg_r = measured_leg_radius;
+        // Shorts are now built as one continuous welded bifurcated mesh (pelvis + both thighs) by procedural_body,
+        // so legs only build the seamless continuous skin leg mesh (with raised knees) and hide raw FBX shorts.
+        Mesh leg_mesh = procedural_limb.build_skinned_leg(
+            transform, hip, knee_joint, knee, ankle, foot_base, leg_r,
+            leg_muscle,
+            cached_leg_skin_mat, null,
+            out SkinnedMeshRenderer leg_smr, out SkinnedMeshRenderer shorts_smr, out Mesh shorts_mesh);
+
+        if (leg_mesh != null) runtime_leg_meshes.Add(leg_mesh);
+        if (shorts_mesh != null) runtime_leg_meshes.Add(shorts_mesh);
+
+        if (leg_smr != null)
+        {
+            procedural_leg_go = leg_smr.gameObject;
+            if (skin_tint.HasValue)
+            {
+                var sk = leg_smr.GetComponent<skin>();
+                if (sk != null) sk.color = skin_tint.Value;
+            }
+        }
+
+        if (shorts_smr != null)
+        {
+            procedural_shorts_go = shorts_smr.gameObject;
+            if (shorts_tint.HasValue)
+                utils.set_color(shorts_smr.material, shorts_tint.Value);
+
+            // Swap the new shorts SkinnedMeshRenderer into settler.bottom_underclothes so pants color updates work everywhere
+            var st = GetComponentInParent<settler>();
+            if (st != null && st.bottom_underclothes != null)
+            {
+                for (int i = 0; i < st.bottom_underclothes.Count; ++i)
+                {
+                    if (st.bottom_underclothes[i] == prev_shorts_rend)
+                    {
+                        st.bottom_underclothes[i] = shorts_smr;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Restore live pose immediately
+        hip.localPosition = saved_h_pos;
+        hip.localRotation = saved_h_rot;
+        hip.localScale = saved_h_scale;
+        knee.localPosition = saved_k_pos;
+        knee.localRotation = saved_k_rot;
+        knee.localScale = saved_k_scale;
+        sync_knee_joint();
+    }
+
+    /// <summary> Live-updates the procedural skinned leg & shorts Muscle (0..1) and Fat (0..1) morphs. </summary>
+    public struct pose_snapshot
+    {
+        public Vector3 h_pos, h_scale, k_pos, k_scale;
+        public Quaternion h_rot, k_rot;
+    }
+
+    public pose_snapshot capture_pose()
+    {
+        return new pose_snapshot
+        {
+            h_pos = hip != null ? hip.localPosition : Vector3.zero,
+            h_rot = hip != null ? hip.localRotation : Quaternion.identity,
+            h_scale = hip != null ? hip.localScale : Vector3.one,
+            k_pos = knee != null ? knee.localPosition : Vector3.zero,
+            k_rot = knee != null ? knee.localRotation : Quaternion.identity,
+            k_scale = knee != null ? knee.localScale : Vector3.one
+        };
+    }
+
+    public void snap_to_rest_for_bind()
+    {
+        if (hip == null || knee == null) return;
+        hip.localPosition = init_hip_local_pos;
+        hip.localRotation = init_hip_rot_bind;
+        hip.localScale = new Vector3(hip.localScale.x, init_hip_scale, hip.localScale.z);
+        knee.localPosition = init_knee_local_pos_bind;
+        knee.localRotation = init_knee_rot_bind;
+        knee.localScale = new Vector3(knee.localScale.x, init_knee_scale, knee.localScale.z);
+        sync_knee_joint();
+    }
+
+    public void restore_pose(pose_snapshot s)
+    {
+        if (hip == null || knee == null) return;
+        hip.localPosition = s.h_pos;
+        hip.localRotation = s.h_rot;
+        hip.localScale = s.h_scale;
+        knee.localPosition = s.k_pos;
+        knee.localRotation = s.k_rot;
+        knee.localScale = s.k_scale;
+        sync_knee_joint();
+    }
+
+    public void set_leg_build(float muscle, Color? skin_tint = null, Color? shorts_tint = null)
+    {
+        leg_muscle = Mathf.Clamp01(muscle);
+        if (use_procedural_mesh && measured_leg_radius > 0f)
+            build_or_replace_procedural_leg(skin_tint, shorts_tint);
+    }
+
+    static void disable_limb_renderers(Transform root)
+    {
+        if (root == null) return;
+        foreach (var mr in root.GetComponentsInChildren<MeshRenderer>())
+        {
+            if (mr.GetComponentInParent<armour_locator>() != null) continue;
+            mr.enabled = false;
+        }
+    }
+
+    void OnDestroy()
+    {
+        for (int i = 0; i < runtime_leg_meshes.Count; ++i)
+            if (runtime_leg_meshes[i] != null) Destroy(runtime_leg_meshes[i]);
+        runtime_leg_meshes.Clear();
+    }
+
+    /// <summary> Smoothly drops the hip (bending the knee via 2-bone IK) and shifts foot stance.
+    /// Inputs are in world meters (right, up, forward relative to the character). </summary>
+    public void set_stance_pose(float crouch_y_meters, Vector3 world_foot_offset)
+    {
+        stance_crouch_target = crouch_y_meters;
+        stance_foot_target = world_foot_offset;
+        stance_pose_active = true;
+    }
+
+    void update_stance_pose()
+    {
+        if (!stance_pose_active || hip == null || step_centre == null) return;
+        float t = Mathf.Clamp01(Time.unscaledDeltaTime * 10f);
+        // Convert world-meter offsets into leg local space (accounts for prefab scaling!)
+        Vector3 local_crouch = transform.InverseTransformVector(Vector3.up * stance_crouch_target);
+        Vector3 local_foot = transform.InverseTransformVector(stance_foot_target);
+        Vector3 desired_hip = init_hip_local_pos + local_crouch;
+        Vector3 desired_foot = init_step_centre_local_pos + local_foot;
+
+        Vector3 old_step_world = step_centre.position;
+        hip.localPosition = Vector3.Lerp(hip.localPosition, desired_hip, t);
+        step_centre.localPosition = Vector3.Lerp(step_centre.localPosition, desired_foot, t);
+
+        // Compensate position_last so stance stepping doesn't fake walking velocity or corrupt body_bob_amt
+        Vector3 step_shift = step_centre.position - old_step_world;
+        position_last += step_shift;
+        if (velocity.magnitude < EPS_MAG)
+            progress = Mathf.Lerp(progress, 0f, t);
     }
 
     void set_scales(float thigh_length, float shin_length)
@@ -418,6 +706,8 @@ public class leg : MonoBehaviour
 
     private void Update()
     {
+        update_stance_pose();
+
         switch (state)
         {
             case STATE.NORMAL:

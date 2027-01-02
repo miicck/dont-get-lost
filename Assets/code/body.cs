@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -17,7 +17,42 @@ public class body : MonoBehaviour
     leg[] legs;
     arm[] arms;
     Vector3 init_local_pos;
+    Quaternion init_local_rot = Quaternion.identity;
+    Vector3 raw_init_head_local_pos;
+    Vector3 init_head_local_pos;
+    Quaternion init_head_local_rot = Quaternion.identity;
+    Vector3 init_head_local_scale = Vector3.one;
+    Quaternion init_head_rel_rot = Quaternion.identity;
+    bool has_init_head_rot = false;
+    MeshFilter proc_head_mf;
+    Mesh proc_head_mesh;
+    procedural_head.head_landmarks proc_head_lm;
     float lean = 0;
+
+    // Combat stance adjustments (driven smoothly by melee_fight / combat_sandbox)
+    public float stance_crouch_y = 0f;
+    public float stance_yaw_deg = 0f;
+    public float stance_lean_override = 0f;
+    public bool in_combat_stance = false;
+    float current_crouch_y = 0f;
+    float current_stance_yaw = 0f;
+
+    // Procedural nude base body + single-creation clothing overlays (settlers only)
+    public bool use_procedural_mesh = true;
+    public float body_muscle = 0.25f;
+    public bool show_shirt = true;
+    public bool show_pants = true;
+    bool is_settler_body = false;
+    bool proc_body_built = false;
+    bool proc_body_landmarks_captured = false;
+    leg cached_left_leg, cached_right_leg;
+    Vector3 bind_head;
+    Material cached_skin_mat;
+    Material cached_shirt_mat;
+    Material cached_pants_mat;
+    Color? cached_skin_tint;
+    procedural_body.body_result proc_body;
+    readonly List<Renderer> hidden_orig_top_renderers = new List<Renderer>();
 
     new Transform transform;
 
@@ -32,7 +67,24 @@ public class body : MonoBehaviour
 
         legs = character.GetComponentsInChildren<leg>();
         arms = character.GetComponentsInChildren<arm>();
+        is_settler_body = use_procedural_mesh && character != null && character.GetComponent<settler>() != null;
         init_local_pos = transform.localPosition;
+        init_local_rot = transform.localRotation;
+        if (head != null && character != null)
+        {
+            raw_init_head_local_pos = head.localPosition;
+            init_head_local_pos = raw_init_head_local_pos;
+            if (is_settler_body && head.parent != null)
+            {
+                // Seat the procedural settler head using live-tunable head_drop
+                init_head_local_pos = raw_init_head_local_pos + head.parent.InverseTransformVector(Vector3.up * procedural_body.tuning.head_drop);
+                head.localPosition = init_head_local_pos;
+            }
+            init_head_local_scale = head.localScale;
+            init_head_local_rot = head.localRotation;
+            init_head_rel_rot = Quaternion.Inverse(character.rotation) * head.rotation;
+            has_init_head_rot = true;
+        }
     }
 
     /// <summary> Returns the current bob amount, based on info from legs. </summary>
@@ -52,43 +104,387 @@ public class body : MonoBehaviour
             saved_head_y = head.transform.position.y;
         }
 
-        // Bob up/down in time with leg
-        transform.localPosition = init_local_pos + Vector3.up * bob_amt() * bob_amplitude;
+        // Smoothly interpolate combat crouch & bladed torso yaw
+        float stance_t = Mathf.Clamp01(Time.unscaledDeltaTime * 10f);
+        current_crouch_y = Mathf.Lerp(current_crouch_y, in_combat_stance ? stance_crouch_y : 0f, stance_t);
+        current_stance_yaw = Mathf.Lerp(current_stance_yaw, in_combat_stance ? stance_yaw_deg : 0f, stance_t);
+
+        // Bob up/down in time with leg (already local units) + combat crouch drop (world meters -> local)
+        Vector3 crouch_local = transform.parent != null
+            ? transform.parent.InverseTransformVector(Vector3.up * current_crouch_y)
+            : Vector3.up * current_crouch_y;
+        transform.localPosition = init_local_pos + Vector3.up * (bob_amt() * bob_amplitude) + crouch_local;
 
         // Work out how much we want to lean
         float lean_target = 0f;
-        float vdot = Vector3.Dot(legs[0].velocity, transform.forward);
+        float vdot = legs.Length > 0 ? Vector3.Dot(legs[0].velocity, transform.forward) : 0f;
 
         if (!options_menu.get_bool("motion_sickness_mode"))
             lean_target += lean_into_run_amount * utils.tanh(vdot / lean_velocity_scale);
 
-        float av_in_front = 0;
-        foreach (var a in arms) av_in_front += a.in_front_amount;
-        av_in_front /= arms.Length;
-        lean_target += lean_with_arms_amount * av_in_front;
+        if (in_combat_stance)
+        {
+            // Keep athletic controlled forward lean in combat rather than hunching with arm reach
+            lean_target += stance_lean_override;
+        }
+        else if (arms.Length > 0)
+        {
+            float av_in_front = 0;
+            foreach (var a in arms) av_in_front += a.in_front_amount;
+            av_in_front /= arms.Length;
+            lean_target += lean_with_arms_amount * av_in_front;
+        }
         if (float.IsNaN(lean_target)) lean_target = lean;
 
         // Lerp the actual lean amount
         lean = Mathf.Lerp(lean, lean_target, Time.deltaTime * lean_lerp_speed);
         if (float.IsNaN(lean) || float.IsInfinity(lean)) lean = 0;
 
-        var new_lean = Quaternion.Euler(
-            lean,
-            transform.localRotation.eulerAngles.y,
-            transform.localRotation.eulerAngles.z);
-
-        // Apply the lean
-        transform.localRotation = new_lean;
+        // Apply lean & stance yaw relative to the model's initial local rotation
+        // (preserves forward alignment on enemy prefabs whose FBX root is rotated)
+        transform.localRotation = init_local_rot * Quaternion.Euler(lean, current_stance_yaw, 0f);
 
         if (head != null)
         {
-            head.transform.rotation = Quaternion.Lerp(
-                saved_head_rotation, head.transform.rotation, head_lean_inherit_amt);
+            // Keep head anchored to its true neck attachment so squash/stretch & crouch never drift it off the body
+            if (has_init_head_rot)
+                head.localPosition = init_head_local_pos;
 
-            head.transform.position +=
-                Vector3.up * (saved_head_y - head.transform.position.y)
-                * (1 - head_bob_amt);
+            if (in_combat_stance && character != null && has_init_head_rot)
+            {
+                // Keep head/eyes level and locked forward relative to character root (preserves FBX head axis)
+                head.transform.rotation = character.rotation * init_head_rel_rot;
+            }
+            else
+            {
+                if (has_init_head_rot)
+                {
+                    // Reset to neutral local rotation first so previous crouch/combat counter-tilt never sticks!
+                    head.localRotation = init_head_local_rot;
+                    Quaternion torso_followed_rot = head.transform.rotation;
+                    Quaternion level_head_rot = character != null
+                        ? (character.rotation * init_head_rel_rot)
+                        : saved_head_rotation;
+                    head.transform.rotation = Quaternion.Lerp(
+                        level_head_rot, torso_followed_rot, head_lean_inherit_amt);
+                }
+                else
+                {
+                    head.transform.rotation = Quaternion.Lerp(
+                        saved_head_rotation, head.transform.rotation, head_lean_inherit_amt);
+                }
+
+                // Subtle head bob dampening only during normal walking (never accumulates drift)
+                Vector3 bob_counter = head.parent != null
+                    ? head.parent.InverseTransformVector(Vector3.down * (bob_amt() * bob_amplitude * (1f - head_bob_amt)))
+                    : Vector3.zero;
+                head.localPosition = init_head_local_pos + bob_counter;
+            }
         }
+    }
+
+    void LateUpdate()
+    {
+        if (is_settler_body && !proc_body_built)
+            try_init_procedural_body();
+    }
+
+    void try_init_procedural_body()
+    {
+        if (character == null || legs == null || arms == null || legs.Length < 2 || arms.Length < 2) return;
+        foreach (var a in arms)
+            if (a == null || a.shoulder == null || a.elbow == null || a.total_length < 1e-3f) return;
+        foreach (var l in legs)
+            if (l == null || l.hip == null) return;
+
+        proc_body_built = true;
+
+        // Capture left/right leg references and head landmark relative to body_root
+        Vector3 r_axis = character.right;
+        foreach (var l in legs)
+        {
+            if (Vector3.Dot(l.hip.position - character.position, r_axis) >= 0f) cached_right_leg = l;
+            else cached_left_leg = l;
+        }
+        if (cached_left_leg == null || cached_right_leg == null) return;
+
+        bind_head = head != null ? transform.InverseTransformPoint(head.position)
+            : Vector3.up * 0.6f;
+        proc_body_landmarks_captured = true;
+
+        // Grab live shirt & pants materials and tints from the settler before hiding the static torso
+        var st = character.GetComponent<settler>();
+        Color? shirt_tint = null;
+        Color? pants_tint = null;
+
+        if (st != null && st.top_underclothes != null)
+        {
+            for (int i = 0; i < st.top_underclothes.Count; ++i)
+            {
+                var r = st.top_underclothes[i];
+                if (r == null) continue;
+                if (cached_shirt_mat == null)
+                {
+                    cached_shirt_mat = r.sharedMaterial;
+                    shirt_tint = utils.get_color(r.material);
+                }
+                hidden_orig_top_renderers.Add(r);
+                r.enabled = false;
+            }
+        }
+        if (st != null && st.bottom_underclothes != null)
+        {
+            for (int i = 0; i < st.bottom_underclothes.Count; ++i)
+            {
+                var r = st.bottom_underclothes[i];
+                if (r == null) continue;
+                cached_pants_mat = r.sharedMaterial;
+                pants_tint = utils.get_color(r.material);
+                break;
+            }
+        }
+
+        if (cached_shirt_mat == null) cached_shirt_mat = Resources.Load<Material>("materials/standard_shader/wood_darker");
+        if (cached_pants_mat == null) cached_pants_mat = cached_shirt_mat;
+
+        // Grab live skin material & tint from head/character so the continuous nude base body matches seamlessly
+        var head_r = head != null ? head.GetComponentInChildren<Renderer>() : null;
+        if (head_r != null) cached_skin_mat = head_r.sharedMaterial;
+        if (cached_skin_mat == null) cached_skin_mat = Resources.Load<Material>("materials/standard_shader/skin");
+        var head_skin = head != null ? head.GetComponentInChildren<skin>() : character.GetComponentInChildren<skin>();
+        if (head_skin != null) cached_skin_tint = head_skin.color;
+
+        build_or_replace_procedural_body(shirt_tint, pants_tint);
+    }
+
+    void destroy_procedural_body_objects()
+    {
+        if (proc_body.nude_body_go != null) Destroy(proc_body.nude_body_go);
+        if (proc_body.torso_go != null) Destroy(proc_body.torso_go);
+        if (proc_body.shorts_go != null) Destroy(proc_body.shorts_go);
+        if (proc_body.meshes != null)
+            for (int i = 0; i < proc_body.meshes.Count; ++i)
+                if (proc_body.meshes[i] != null) Destroy(proc_body.meshes[i]);
+    }
+
+    void build_or_replace_procedural_body(Color? shirt_tint, Color? pants_tint)
+    {
+        if (!proc_body_landmarks_captured || transform == null || cached_left_leg == null || cached_right_leg == null) return;
+
+        // Remove old procedural renderers from settler lists before destroying
+        var st = character != null ? character.GetComponent<settler>() : null;
+        if (st != null)
+        {
+            if (st.top_underclothes != null && proc_body.torso_renderer != null)
+                st.top_underclothes.Remove(proc_body.torso_renderer);
+            if (st.bottom_underclothes != null && proc_body.shorts_renderer != null)
+                st.bottom_underclothes.Remove(proc_body.shorts_renderer);
+        }
+
+        destroy_procedural_body_objects();
+
+        // Briefly restore neutral body, arm, and leg bind poses so welded shorts & sleeve bindposes stay 100% exact
+        Vector3 saved_body_pos = transform.localPosition;
+        Quaternion saved_body_rot = transform.localRotation;
+        Quaternion[] saved_sh_rots = new Quaternion[arms.Length];
+        Vector3[] saved_el_pos = new Vector3[arms.Length];
+        for (int i = 0; i < arms.Length; ++i)
+        {
+            if (arms[i] != null && arms[i].shoulder != null)
+            {
+                saved_sh_rots[i] = arms[i].shoulder.localRotation;
+                saved_el_pos[i] = arms[i].elbow != null ? arms[i].elbow.position : Vector3.zero;
+            }
+        }
+        var saved_left_leg = cached_left_leg.capture_pose();
+        var saved_right_leg = cached_right_leg.capture_pose();
+
+        transform.localPosition = init_local_pos;
+        transform.localRotation = init_local_rot;
+        for (int i = 0; i < arms.Length; ++i)
+            arms[i]?.snap_to_rest_for_bind();
+        cached_left_leg.snap_to_rest_for_bind();
+        cached_right_leg.snap_to_rest_for_bind();
+
+        // Read LIVE shoulder positions (reflects dynamic Muscle shoulder widening & height!)
+        Vector3 r_axis = character.right;
+        Transform l_sh = null, r_sh = null;
+        foreach (var a in arms)
+        {
+            if (a == null || a.shoulder == null) continue;
+            if (Vector3.Dot(a.shoulder.position - character.position, r_axis) >= 0f) r_sh = a.shoulder;
+            else l_sh = a.shoulder;
+        }
+        if (l_sh == null || r_sh == null)
+        {
+            transform.localPosition = saved_body_pos;
+            transform.localRotation = saved_body_rot;
+            cached_left_leg.restore_pose(saved_left_leg);
+            cached_right_leg.restore_pose(saved_right_leg);
+            return;
+        }
+
+        float shorts_world_r = (cached_left_leg.current_shorts_world_radius + cached_right_leg.current_shorts_world_radius) * 0.5f;
+
+        apply_head_and_neck_build(body_muscle);
+
+        var bp = new procedural_body.build_params { muscle = body_muscle };
+        proc_body = procedural_body.build_body(
+            transform,
+            cached_left_leg,
+            cached_right_leg,
+            l_sh.position,
+            r_sh.position,
+            transform.TransformPoint(bind_head),
+            arms,
+            shorts_world_r,
+            bp,
+            cached_skin_mat,
+            cached_shirt_mat,
+            cached_pants_mat);
+
+        // Sync nude base body skin tint & single-creation clothing overlay visibility
+        if (!procedural_body.debug_color_sections && proc_body.nude_body_go != null)
+        {
+            var head_skin = head != null ? head.GetComponentInChildren<skin>() : null;
+            Color skin_c = head_skin != null ? head_skin.color : (cached_skin_tint ?? new Color(0.82f, 0.62f, 0.48f));
+            var body_skin = proc_body.nude_body_go.GetComponent<skin>();
+            if (body_skin != null) body_skin.color = skin_c;
+        }
+        apply_clothes_visibility();
+
+        // Register procedural renderers into settler.top_underclothes / bottom_underclothes & apply tints
+        if (st != null)
+        {
+            if (st.top_underclothes != null && proc_body.torso_renderer != null)
+                st.top_underclothes.Add(proc_body.torso_renderer);
+            if (st.bottom_underclothes != null && proc_body.shorts_renderer != null)
+                st.bottom_underclothes.Add(proc_body.shorts_renderer);
+        }
+
+        if (shirt_tint.HasValue && proc_body.torso_renderer != null)
+            utils.set_color(proc_body.torso_renderer.material, shirt_tint.Value);
+        if (pants_tint.HasValue && proc_body.shorts_renderer != null)
+            utils.set_color(proc_body.shorts_renderer.material, pants_tint.Value);
+
+        // Restore live pose immediately
+        transform.localPosition = saved_body_pos;
+        transform.localRotation = saved_body_rot;
+        for (int i = 0; i < arms.Length; ++i)
+        {
+            if (arms[i] != null && arms[i].shoulder != null)
+            {
+                arms[i].shoulder.localRotation = saved_sh_rots[i];
+                if (arms[i].elbow != null) arms[i].elbow.position = saved_el_pos[i];
+            }
+        }
+        cached_left_leg.restore_pose(saved_left_leg);
+        cached_right_leg.restore_pose(saved_right_leg);
+    }
+
+    void apply_clothes_visibility()
+    {
+        if (proc_body.torso_go != null) proc_body.torso_go.SetActive(show_shirt);
+        if (proc_body.shorts_go != null) proc_body.shorts_go.SetActive(show_pants);
+        // Cull the covered bare-skin base body when fully clothed (saves 1 SkinnedMeshRenderer & ~412 tris per settler!)
+        if (proc_body.nude_body_go != null)
+            proc_body.nude_body_go.SetActive(!(show_shirt && show_pants) || procedural_body.debug_color_sections);
+    }
+
+    /// <summary> Toggle single-creation Shirt / Pants overlays ON or OFF over the nude base body. </summary>
+    public void set_clothes_visible(bool shirt, bool pants)
+    {
+        show_shirt = shirt;
+        show_pants = pants;
+        apply_clothes_visibility();
+    }
+
+    /// <summary> Live-updates the procedural nude base body and clothing overlays (Muscle 0..1). </summary>
+    public void set_body_build(float muscle, Color? shirt_tint = null, Color? pants_tint = null)
+    {
+        body_muscle = Mathf.Clamp01(muscle);
+        if (proc_body_built && proc_body_landmarks_captured)
+            build_or_replace_procedural_body(shirt_tint, pants_tint);
+    }
+
+    void apply_head_and_neck_build(float raw_muscle)
+    {
+        if (head == null || character == null) return;
+        float m = Mathf.Clamp01(raw_muscle) * 0.66f;
+        var t = procedural_body.tuning;
+
+        // Live-update head vertical drop relative to original raw FBX neck attachment
+        if (head.parent != null)
+        {
+            init_head_local_pos = raw_init_head_local_pos + head.parent.InverseTransformVector(Vector3.up * t.head_drop);
+            head.localPosition = init_head_local_pos;
+            bind_head = transform.InverseTransformPoint(head.position);
+        }
+
+        // Character-axis-aware head thickening (fixes thin FBX side profile; hair/eyes/helmets follow automatically)
+        Vector3 lr = head.InverseTransformDirection(character.right);
+        Vector3 lu = head.InverseTransformDirection(character.up);
+        Vector3 lf = head.InverseTransformDirection(character.forward);
+        if (lr.sqrMagnitude > 1e-6f) lr.Normalize();
+        if (lu.sqrMagnitude > 1e-6f) lu.Normalize();
+        if (lf.sqrMagnitude > 1e-6f) lf.Normalize();
+
+        float sx = t.head_width + m * 0.06f;
+        float sy = t.head_height;
+        float sz = t.head_depth + m * 0.06f;
+
+        // Squared direction cosines always sum to 1.0 for ANY 3D head rotation (fixes Stewie-wide head inflation!)
+        Vector3 mult = new Vector3(
+            lr.x * lr.x * sx + lu.x * lu.x * sy + lf.x * lf.x * sz,
+            lr.y * lr.y * sx + lu.y * lu.y * sy + lf.y * lf.y * sz,
+            lr.z * lr.z * sx + lu.z * lu.z * sy + lf.z * lf.z * sz);
+        head.localScale = Vector3.Scale(init_head_local_scale, mult);
+
+        // Replace static FBX head mesh with a 100% procedural 12-sided low-poly head + upright neck mesh
+        // while keeping the floating face/blink quad and helmet/hair locators aligned cleanly.
+        if (proc_head_mf == null)
+        {
+            MeshFilter mf = head.GetComponent<MeshFilter>();
+            if (mf == null)
+            {
+                foreach (var child_mf in head.GetComponentsInChildren<MeshFilter>())
+                {
+                    if (child_mf.GetComponent<facial_expression>() != null) continue;
+                    if (child_mf.GetComponentInParent<armour_locator>() != null) continue;
+                    mf = child_mf;
+                    break;
+                }
+            }
+            if (mf != null && mf.sharedMesh != null)
+            {
+                proc_head_mf = mf;
+                proc_head_lm = procedural_head.capture_landmarks(mf, character);
+            }
+        }
+
+        if (proc_head_mf != null && proc_head_lm.valid)
+        {
+            var hp = new procedural_head.head_params
+            {
+                muscle = raw_muscle,
+                neck_base_width = t.neck_base_width,
+                neck_muscle_extra = t.neck_muscle_extra,
+                jaw_taper = t.head_jaw_taper,
+                chin_proj = t.head_chin_proj,
+                chin_height = t.head_chin_height,
+                brow_curve = t.head_brow_curve,
+                occiput = t.head_occiput,
+                neck_fwd = t.head_neck_fwd
+            };
+            proc_head_mesh = procedural_head.build_or_update_head_mesh(proc_head_lm, hp, proc_head_mesh);
+            proc_head_mf.sharedMesh = proc_head_mesh;
+        }
+    }
+
+    void OnDestroy()
+    {
+        destroy_procedural_body_objects();
+        if (proc_head_mesh != null) Destroy(proc_head_mesh);
     }
 
     private void OnDrawGizmosSelected()

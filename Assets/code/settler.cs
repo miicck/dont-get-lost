@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -132,6 +132,12 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         if (game.loading) return;
         if (!chunk.generation_complete(transform.position)) return;
 
+        // Freeze settler during impact hitstop
+        if (tick_hitstop(Time.deltaTime)) return;
+
+        // Keep carried weapon synced even while walking (controller != null) or talking to player
+        sync_held_weapon();
+
         if (controller != null)
         {
             // Under control by a character controller
@@ -148,6 +154,22 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         GetComponentInChildren<facial_expression>().expression = current_expression();
     }
 
+    public void mark_active_combat()
+    {
+        last_combat_time = Time.time;
+    }
+
+    void sync_held_weapon()
+    {
+        weapon_sync_timer += Time.deltaTime;
+        if (weapon_sync_timer < 0.5f) return;
+        weapon_sync_timer = 0f;
+
+        bool active_fight = (Time.time - last_combat_time) < 1.5f;
+        bool should_be_drawn = held_combat_weapon_drawn && active_fight;
+        set_held_combat_weapon(equipped_melee_weapon(), drawn: should_be_drawn);
+    }
+
     facial_expression.EXPRESSION current_expression()
     {
         int total_mood = this.total_mood();
@@ -156,7 +178,141 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         return facial_expression.EXPRESSION.HAPPY;
     }
 
-    protected override void OnDestroy() => settlers.Remove(this);
+    GameObject held_combat_weapon;
+    string held_combat_weapon_name;
+    bool held_combat_weapon_drawn = false;
+    float weapon_sync_timer = 0f;
+    float last_combat_time = -10f;
+    float last_sheath_sound_time = -10f;
+
+    /// <summary> Finds the strongest melee weapon carried in this settler's inventory. </summary>
+    public override melee_weapon equipped_melee_weapon()
+    {
+        var child_w = base.equipped_melee_weapon();
+        if (child_w != null) return child_w;
+        if (inventory == null) return null;
+
+        melee_weapon best = null;
+        foreach (var kv in inventory.contents())
+        {
+            if (kv.Value <= 0 || kv.Key == null) continue;
+            var w = kv.Key.GetComponent<melee_weapon>();
+            if (w != null && (best == null || w.damage > best.damage))
+                best = w;
+        }
+        return best;
+    }
+
+    /// <summary> Returns the settler's right arm hand transform (which moves with arm IK swings). </summary>
+    public Transform combat_hand()
+    {
+        foreach (var a in GetComponentsInChildren<arm>())
+        {
+            if (a.hand == null) continue;
+            Vector3 delta = a.transform.position - transform.position;
+            if (Vector3.Dot(delta, transform.right) > 0f)
+                return a.hand;
+        }
+        return right_hand;
+    }
+
+    /// <summary> Returns the torso/belt transform for sheathing a weapon when out of combat. </summary>
+    public Transform belt_anchor()
+    {
+        var b = GetComponentInChildren<body>();
+        return b != null ? b.transform : transform;
+    }
+
+    /// <summary> Attaches a lightweight, visual-only mesh copy of the settler's melee weapon
+    /// either drawn in their right hand (combat) or sheathed at their belt (non-combat). </summary>
+    public void set_held_combat_weapon(melee_weapon weapon_prefab, bool drawn = true)
+    {
+        if (weapon_prefab == null)
+        {
+            if (held_combat_weapon != null)
+            {
+                Destroy(held_combat_weapon);
+                held_combat_weapon = null;
+                held_combat_weapon_name = null;
+            }
+            return;
+        }
+
+        if (held_combat_weapon != null &&
+            held_combat_weapon_name == weapon_prefab.name &&
+            held_combat_weapon_drawn == drawn)
+            return;
+
+        // Play procedural unsheath/sheath sound when transitioning between belt and hand (with cooldown)
+        if (held_combat_weapon != null && held_combat_weapon_drawn != drawn &&
+            (Time.time - last_sheath_sound_time) >= 1.2f)
+        {
+            last_sheath_sound_time = Time.time;
+            var stance = melee_fight.stance_for_weapon(weapon_prefab);
+            if (drawn) combat_audio.play_unsheath(transform.position, stance);
+            else combat_audio.play_sheath(transform.position, stance);
+        }
+
+        if (held_combat_weapon != null) Destroy(held_combat_weapon);
+
+        Transform anchor = drawn ? combat_hand() : belt_anchor();
+        if (anchor == null) return;
+
+        held_combat_weapon_name = weapon_prefab.name;
+        held_combat_weapon_drawn = drawn;
+        if (!drawn)
+        {
+            foreach (var a in GetComponentsInChildren<arm>())
+                a.set_hand_grip(0.22f);
+        }
+
+        // Build a pure visual hierarchy from the prefab's MeshFilters so networked/physics
+        // components on the item prefab never run or flicker
+        var root = new GameObject("held_combat_weapon");
+        if (drawn)
+        {
+            Vector3 grip_offset = new Vector3(0.00f, -0.04f, -0.01f) * armour_scale();
+            root.transform.position = anchor.position + anchor.TransformDirection(grip_offset);
+            root.transform.rotation = anchor.rotation * Quaternion.Euler(90f, 0f, 0f);
+        }
+        else
+        {
+            // Sheathed on the left side of the belt
+            Vector3 belt_offset = -transform.right * (0.14f * armour_scale())
+                                  + Vector3.up * (0.01f * armour_scale());
+            root.transform.position = anchor.position + belt_offset;
+            root.transform.rotation = transform.rotation * Quaternion.Euler(180f, 0f, 0f);
+        }
+
+        // Match the weapon's natural world size, scaled modestly to fit the settler
+        float target_scale = 0.75f * armour_scale();
+        foreach (var mf in weapon_prefab.GetComponentsInChildren<MeshFilter>(true))
+        {
+            var mr = mf.GetComponent<MeshRenderer>();
+            if (mr == null || mf.sharedMesh == null) continue;
+
+            var part = new GameObject(mf.name);
+            part.transform.SetParent(root.transform, false);
+            part.transform.localPosition = weapon_prefab.transform.InverseTransformPoint(mf.transform.position) * target_scale;
+            part.transform.localRotation = Quaternion.Inverse(weapon_prefab.transform.rotation) * mf.transform.rotation;
+            part.transform.localScale = mf.transform.lossyScale * target_scale;
+
+            part.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+            part.AddComponent<MeshRenderer>().sharedMaterials = mr.sharedMaterials;
+        }
+
+        // Preserve world scale when parenting under hand/belt (avoids inheriting arm stretch)
+        root.transform.SetParent(anchor, worldPositionStays: true);
+        if (drawn)
+            weapon_trail.attach_to_weapon(root.transform, melee_fight.stance_for_weapon(weapon_prefab));
+        held_combat_weapon = root;
+    }
+
+    protected override void OnDestroy()
+    {
+        set_held_combat_weapon(null);
+        settlers.Remove(this);
+    }
 
     //#################//
     // ICanEquipArmour //
@@ -341,6 +497,10 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
     public networked_variables.net_job_priorities job_priorities;
     public networked_variables.net_skills skills;
     public networked_variables.net_float height_scale;
+    // Prefixed with z_ so networked.cs alphabetical field sorting places this AFTER all vanilla fields
+    // (including character.y_rotation), preserving 100% backwards-compatibility with existing saves!
+    public networked_variables.net_float z_body_muscle;
+    public networked_variables.net_float body_muscle => z_body_muscle;
 
     public override float position_resolution() => 0.1f;
     public override float position_lerp_speed() => 2f;
@@ -420,6 +580,7 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         bottom_color = new networked_variables.net_color();
         net_hair_color = new networked_variables.net_color();
         height_scale = new networked_variables.net_float();
+        z_body_muscle = new networked_variables.net_float(min_value: 0f, max_value: 1f);
         players_interacting_with = new networked_variables.net_int();
         job_priorities = new networked_variables.net_job_priorities();
         skills = new networked_variables.net_skills();
@@ -435,13 +596,13 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         top_color.on_change = () =>
         {
             foreach (var r in top_underclothes)
-                utils.set_color(r.material, top_color.value);
+                if (r != null) utils.set_color(r.material, top_color.value);
         };
 
         bottom_color.on_change = () =>
         {
             foreach (var r in bottom_underclothes)
-                utils.set_color(r.material, bottom_color.value);
+                if (r != null) utils.set_color(r.material, bottom_color.value);
         };
 
         net_hair_color.on_change = () =>
@@ -458,11 +619,31 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
             base.height = height_scale.value * 1.5f + 0.2f;
         };
 
+        z_body_muscle.on_change = () => apply_body_muscle(z_body_muscle.value);
+
         job_priorities.on_change = () =>
         {
             // Recalulate priority order
             skill_priority_order = null;
         };
+    }
+
+    public void apply_body_muscle(float muscle)
+    {
+        float m = Mathf.Clamp01(muscle);
+        Color? skin_c = skin_color != null ? (Color?)skin_color.value : null;
+        Color? top_c = top_color != null ? (Color?)top_color.value : null;
+        Color? bot_c = bottom_color != null ? (Color?)bottom_color.value : null;
+
+        foreach (var a in GetComponentsInChildren<arm>())
+            a.set_arm_build(m, skin_c);
+        foreach (var l in GetComponentsInChildren<leg>())
+            l.set_leg_build(m, skin_c);
+        var b = GetComponentInChildren<body>();
+        if (b != null)
+            b.set_body_build(m, top_c, bot_c);
+        foreach (var al in armour_locators())
+            al.refresh_equipped_fit();
     }
 
     public override void on_create()
@@ -479,6 +660,7 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         bottom_color.value = character_colors.clothing_brown;
         net_hair_color.value = character_colors.random_hair_color();
         height_scale.value = Random.Range(0.8f, 1.2f);
+        z_body_muscle.value = Random.Range(0f, 1f);
 
         foreach (var j in skill.all)
             skills.modify_xp(j, skill.level_to_xp(Random.Range(0, 10)));

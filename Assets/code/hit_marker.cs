@@ -8,11 +8,14 @@ public class hit_marker : MonoBehaviour
     float time_alive;
     float timeout;
 
-    public static hit_marker create(string text, Sprite image = null, float timeout = 2f)
+    public static hit_marker create(string text, Sprite image = null, float timeout = 2f, Color? color = null, float scale = 1f)
     {
         var ret = new GameObject("hit_marker").AddComponent<hit_marker>();
         ret.ui = Resources.Load<RectTransform>("ui/hit_marker").inst();
-        ret.ui.GetComponentInChildren<UnityEngine.UI.Text>().text = text;
+        var txt = ret.ui.GetComponentInChildren<UnityEngine.UI.Text>();
+        txt.text = text;
+        if (color.HasValue) txt.color = color.Value;
+        if (scale != 1f) ret.ui.localScale *= scale;
         var img = ret.ui.GetComponentInChildren<UnityEngine.UI.Image>();
         if (image == null) img.enabled = false;
         else img.sprite = image;
