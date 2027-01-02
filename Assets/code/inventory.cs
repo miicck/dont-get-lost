@@ -14,7 +14,7 @@ public static class item_collection_extensions
 {
     public static bool contains(this IItemCollection col, item i, int count = 1)
     {
-        int found = 0;
+        long found = 0;
         foreach (var kv in col.contents())
             if (kv.Key.name == i.name)
             {
@@ -58,10 +58,10 @@ public static class item_collection_extensions
 
     public static int total_item_count(this IItemCollection col)
     {
-        int ret = 0;
+        long ret = 0;
         foreach (var kv in col.contents())
             ret += kv.Value;
-        return ret;
+        return ret > int.MaxValue ? int.MaxValue : (int)ret;
     }
 
     public static item remove_first(this IItemCollection col)
@@ -117,9 +117,12 @@ public class simple_item_collection : IItemCollection
 
     public bool add(item i, int count)
     {
-        if (i == null || count == 0) return true;
+        if (i == null || count <= 0) return true;
         if (items.ContainsKey(i.name))
-            items[i.name] += count;
+        {
+            long sum = (long)items[i.name] + count;
+            items[i.name] = sum > int.MaxValue ? int.MaxValue : (int)sum;
+        }
         else
             items[i.name] = count;
         return true;
@@ -275,6 +278,22 @@ public class inventory : networked, IItemCollection
         new_slot.set_item_count_index(Resources.Load<item>("items/" + item), count, slot_index);
     }
 
+    /// <summary> Slots with an in-flight server-confirmed delete operation (guards against rapid double-clicks). </summary>
+    Dictionary<int, float> pending_slot_ops = new Dictionary<int, float>();
+
+    bool is_slot_pending(int slot_index)
+    {
+        if (pending_slot_ops.TryGetValue(slot_index, out float started))
+        {
+            if (Time.unscaledTime - started < 1.0f) return true;
+            pending_slot_ops.Remove(slot_index);
+        }
+        return false;
+    }
+
+    void mark_slot_pending(int slot_index) => pending_slot_ops[slot_index] = Time.unscaledTime;
+    void clear_slot_pending(int slot_index) => pending_slot_ops.Remove(slot_index);
+
     /// <summary> Forward a click to the appropriate network slot. </summary>
     public void click_slot(int slot_index, bool right_click)
     {
@@ -282,38 +301,83 @@ public class inventory : networked, IItemCollection
         if (ui == null)
             throw new System.Exception("UI should create itself!");
 
+        // Prevent duplicate operations on a slot awaiting server confirmation
+        if (is_slot_pending(slot_index))
+            return;
+
         var mi = FindObjectOfType<mouse_item>();
 
         foreach (var isn in networked_slots)
             if (isn.index == slot_index)
             {
+                if (isn.is_pending_delete) return;
+
                 if (mi != null)
                 {
+                    if (mi.item == null || mi.count <= 0) return;
+
                     if (isn.item_name == mi.item.name)
                     {
-                        if (right_click)
+                        int cur_count = Mathf.Max(isn.count, 0);
+                        int space = Mathf.Max(inventory_slot_networked.MAX_STACK_SIZE - cur_count, 0);
+                        int want_add = right_click ? 1 : mi.count;
+                        int add_amt = Mathf.Min(want_add, space);
+                        if (add_amt <= 0) return; // Stack already at MAX_STACK_SIZE
+
+                        // Server-confirmed atomic delete + recreate so concurrent pickup/add never dupes or loses items
+                        item stack_item = isn.item;
+                        int old_count = cur_count;
+                        int new_total = cur_count + add_amt;
+                        mark_slot_pending(slot_index);
+
+                        isn.delete(() =>
                         {
-                            // Add 1 of the mouse item to the slot
-                            isn.add(mi.item, 1);
-                            mi.count--;
-                        }
-                        else
-                        {
-                            // Add the mouse item to the slot
-                            isn.add(mi.item, mi.count);
-                            mi.count = 0;
-                        }
+                            clear_slot_pending(slot_index);
+                            var new_slot = (inventory_slot_networked)client.create(
+                                transform.position, "misc/networked_inventory_slot", this);
+
+                            if (mi != null && mi.item != null && mi.item.name == stack_item.name && mi.count >= add_amt)
+                            {
+                                mi.count -= add_amt;
+                                new_slot.set_item_count_index(stack_item, new_total, slot_index);
+                            }
+                            else
+                            {
+                                // Cursor changed/closed mid-flight -> restore original slot safely
+                                new_slot.set_item_count_index(stack_item, old_count, slot_index);
+                            }
+                        });
                     }
-                    else if(!right_click)
+                    else if (!right_click)
                     {
-                        // Switch the mouse item with that in the slot
+                        // Switch the mouse item with that in the slot (server-confirmed atomic delete)
                         if (slots[slot_index].accepts(mi.item))
                         {
                             item to_pickup = isn.item;
                             int quantity = isn.count;
-                            isn.set_item_count_index(mi.item, mi.count, slot_index);
-                            mi.count = 0;
-                            mouse_item.create(to_pickup, quantity, this);
+                            if (to_pickup == null || quantity <= 0) return;
+
+                            mark_slot_pending(slot_index);
+                            isn.delete(() =>
+                            {
+                                clear_slot_pending(slot_index);
+                                if (mi != null && mi.item != null && mi.count > 0 && slots[slot_index].accepts(mi.item))
+                                {
+                                    item put_item = mi.item;
+                                    int put_count = mi.count;
+                                    mi.count = 0;
+
+                                    var new_slot = (inventory_slot_networked)client.create(
+                                        transform.position, "misc/networked_inventory_slot", this);
+                                    new_slot.set_item_count_index(put_item, put_count, slot_index);
+                                    mouse_item.create(to_pickup, quantity, this);
+                                }
+                                else
+                                {
+                                    // Cursor closed mid-flight -> restore original slot safely
+                                    add(to_pickup, quantity, popup_if_player: false);
+                                }
+                            });
                         }
                     }
 
@@ -321,6 +385,8 @@ public class inventory : networked, IItemCollection
                 }
                 else
                 {
+                    if (isn.item == null || isn.count <= 0) return;
+
                     // Move the contents of the slot directly into the player inventory
                     // (or from the player inventory to the interacting inventory)
                     if (controls.held(controls.BIND.QUICK_ITEM_TRANSFER))
@@ -328,7 +394,6 @@ public class inventory : networked, IItemCollection
                         // Copies for lambda function
                         item transfer_item = isn.item;
                         int transfer_count = isn.count;
-                        int transfer_slot = slot_index;
 
                         // Transfer into player inventory, or out of player inventory
                         inventory target = player.current.inventory;
@@ -342,9 +407,10 @@ public class inventory : networked, IItemCollection
 
                         if (target != null && target.can_add(transfer_item, transfer_count))
                         {
-                            isn.set_item_count_index(null, 0, isn.index);
+                            mark_slot_pending(slot_index);
                             isn.delete(() =>
                             {
+                                clear_slot_pending(slot_index);
                                 // Transfer into target inventory
                                 target.add(transfer_item, transfer_count, popup_if_player: false);
                             });
@@ -353,30 +419,23 @@ public class inventory : networked, IItemCollection
                         return;
                     }
 
-                    // Pickup the mouse item from the slot
-                    isn.pickup(right_click);
+                    // Server-confirmed atomic pickup from the slot
+                    mark_slot_pending(slot_index);
+                    isn.pickup(right_click, () => clear_slot_pending(slot_index));
                     return;
                 }
             }
 
         // If we've got here => the slot is not yet networked => it's empty
-        if (mi != null && slots[slot_index].accepts(mi.item))
+        if (mi != null && mi.item != null && mi.count > 0 && slots[slot_index].accepts(mi.item))
         {
             // We're putting the item(s) in this slot
             // Create a networked slot with the corresponding info
+            int put_count = right_click ? 1 : Mathf.Min(mi.count, inventory_slot_networked.MAX_STACK_SIZE);
             var isn = (inventory_slot_networked)client.create(
                 transform.position, "misc/networked_inventory_slot", this);
-            if (right_click)
-            {
-                isn.set_item_count_index(mi.item, 1, slot_index);
-                mi.count--;
-            }
-            else
-            {
-                isn.set_item_count_index(mi.item, mi.count, slot_index);
-                mi.count = 0;
-
-            }
+            isn.set_item_count_index(mi.item, put_count, slot_index);
+            mi.count -= put_count;
         }
     }
 
@@ -389,26 +448,35 @@ public class inventory : networked, IItemCollection
 
     public bool can_add(item item, int count)
     {
-        if (item == null || count == 0)
+        if (item == null || count <= 0)
             return true;
 
         // Ensure we're adding the prefab version of this item
         item = Resources.Load<item>("items/" + item.name);
 
-        // See if a slot for this item already exists
+        // Sum remaining stack capacity without overflowing MAX_STACK_SIZE
+        long capacity = 0;
         var networked_indicies = new HashSet<int>();
         foreach (var isn in networked_slots)
         {
-            if (isn.item_name == item.name) return true;
+            if (isn == null || isn.is_pending_delete) continue;
+            if (isn.item_name == item.name)
+            {
+                capacity += System.Math.Max((long)inventory_slot_networked.MAX_STACK_SIZE - Mathf.Max(isn.count, 0), 0L);
+                if (capacity >= count) return true;
+            }
             networked_indicies.Add(isn.index);
         }
 
-        // See if there is a free slot to put the item in
+        // See if there are free slots to hold the remaining items
         for (int i = 0; i < slots.Length; ++i)
         {
             if (networked_indicies.Contains(i)) continue; // This slot is taken
             if (slots[i].accepts(item))
-                return true;
+            {
+                capacity += inventory_slot_networked.MAX_STACK_SIZE;
+                if (capacity >= count) return true;
+            }
         }
 
         return false;
@@ -425,56 +493,59 @@ public class inventory : networked, IItemCollection
 
     public bool add(item item, int count, bool popup_if_player = true)
     {
-        if (item == null || count == 0)
+        if (item == null || count <= 0)
             return true;
 
-        // Ensure we're adding the prefab version of the item
+        // Ensure we're adding the prefab version of this item
         item = Resources.Load<item>("items/" + item.name);
 
-        bool added = false;
+        if (!can_add(item, count))
+            return false;
 
-        // Attempt to add the item to existing networked slots
+        int remaining = count;
+
+        // Fill existing matching slots up to MAX_STACK_SIZE without overflowing
         var networked_indicies = new HashSet<int>();
         foreach (var isn in networked_slots)
         {
-            if (isn.add(item, count))
-            {
-                added = true;
-                break;
-            }
+            if (isn == null || isn.is_pending_delete) continue;
             networked_indicies.Add(isn.index);
+            if (remaining > 0)
+                remaining -= isn.add_clamped(item, remaining);
         }
 
-        if (!added)
+        // Spill any remainder into empty accepting slots
+        if (remaining > 0)
         {
-            // Find an empty slot to add the item to
-            for (int i = 0; i < slots.Length; ++i)
+            for (int i = 0; i < slots.Length && remaining > 0; ++i)
             {
                 if (networked_indicies.Contains(i)) continue; // This slot is taken
                 if (slots[i].accepts(item))
                 {
-                    // Create a networked slot with the corresponding info
+                    int chunk = Mathf.Min(remaining, inventory_slot_networked.MAX_STACK_SIZE);
                     var isn = (inventory_slot_networked)client.create(
                         transform.position, "misc/networked_inventory_slot", this);
-                    isn.set_item_count_index(item, count, i);
-                    added = true;
-                    break;
+                    isn.set_item_count_index(item, chunk, i);
+                    remaining -= chunk;
                 }
             }
         }
+
+        int actually_added = count - remaining;
+        bool added = actually_added > 0;
 
         // If this is the local player inventory, display a message on success
         if (popup_if_player && added && GetComponentInParent<player>() == player.current)
         {
             int total = 0;
             contents().TryGetValue(item, out total);
-            string msg = "+ " + count.qs() + " " +
-                         (count > 1 ? item.plural : item.display_name) +
+            string msg = "+ " + actually_added.qs() + " " +
+                         (actually_added > 1 ? item.plural : item.display_name) +
                          " (" + total + ")";
             popup_message.create(msg);
         }
 
-        return added;
+        return remaining == 0;
     }
 
     public bool remove(string item, int count)
@@ -541,13 +612,17 @@ public class inventory : networked, IItemCollection
         Dictionary<item, int> ret = new Dictionary<item, int>();
         foreach (var isn in networked_slots)
         {
-            if (isn == null) continue; // Destroyed
+            if (isn == null || isn.is_pending_delete) continue; // Destroyed or deleting
             if (isn.item == null) continue; // No item
             if (isn.count < 1) continue; // No quantity
 
-            // Add the contents to the dictionary
+            // Add the contents to the dictionary without overflowing int.MaxValue
             if (!ret.ContainsKey(isn.item)) ret[isn.item] = isn.count;
-            else ret[isn.item] += isn.count;
+            else
+            {
+                long sum = (long)ret[isn.item] + isn.count;
+                ret[isn.item] = sum > int.MaxValue ? int.MaxValue : (int)sum;
+            }
         }
         return ret;
     }
@@ -597,8 +672,45 @@ public class inventory : networked, IItemCollection
     /// <summary> Called when an <see cref="inventory_slot_networked"/> changes contents. </summary>
     public void on_slot_change(int slot_index, item item, int count)
     {
+        clear_slot_pending(slot_index);
         slots[slot_index].update(item, count, this);
         last_frame_changed = Time.frameCount;
         invoke_on_change();
+
+        // If two clients simultaneously placed into the same empty slot, reconcile the duplicate
+        // on the authoritative client by merging/relocating the extra networked slot cleanly.
+        if (has_authority && count > 0)
+            reconcile_duplicate_slot(slot_index);
+    }
+
+    void reconcile_duplicate_slot(int slot_index)
+    {
+        inventory_slot_networked keeper = null;
+        inventory_slot_networked duplicate = null;
+        foreach (var isn in networked_slots)
+        {
+            if (isn == null || isn.is_pending_delete || isn.index != slot_index) continue;
+            if (isn.network_id <= 0) continue; // Wait until registered
+            if (keeper == null)
+            {
+                keeper = isn;
+            }
+            else if (isn.network_id < keeper.network_id)
+            {
+                duplicate = keeper;
+                keeper = isn;
+            }
+            else
+            {
+                duplicate = isn;
+            }
+        }
+
+        if (duplicate != null && duplicate.item != null && duplicate.count > 0)
+        {
+            item dup_item = duplicate.item;
+            int dup_count = duplicate.count;
+            duplicate.delete(() => add(dup_item, dup_count, popup_if_player: false));
+        }
     }
 }

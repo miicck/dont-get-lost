@@ -1,16 +1,19 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary> The in-game (rather than ui), networked component of an inventory slot. </summary>
 public class inventory_slot_networked : networked
 {
+    public const int MAX_STACK_SIZE = 9999;
+
     // Public getters
     public inventory inventory => GetComponentInParent<inventory>();
     public item item => Resources.Load<item>("items/" + item_name);
     public string item_name => contents.first;
     public int count => contents.second;
     public int index => net_index.value;
+    public bool is_pending_delete => !gameObject.activeSelf;
 
     // The actual contents of this slot are networked
     networked_variables.net_int net_index; // The inventory slot coordinate
@@ -60,8 +63,9 @@ public class inventory_slot_networked : networked
 
     public void set_item_count_index(item item, int count, int index)
     {
+        if (count < 0) count = 0;
         net_index.value = index;
-        contents.set(item == null ? "" : item.name, count);
+        contents.set(item == null || count == 0 ? "" : item.name, count);
     }
 
     public void switch_with(inventory_slot_networked other)
@@ -72,11 +76,26 @@ public class inventory_slot_networked : networked
         other.contents.set(tmp_item, tmp_count);
     }
 
+    /// <summary> Adds as much of <paramref name="count"/> as fits without overflowing
+    /// <see cref="MAX_STACK_SIZE"/>. Returns the actual quantity added. </summary>
+    public int add_clamped(item item, int count)
+    {
+        if (item == null || count <= 0 || is_pending_delete) return 0;
+        if (item.name != item_name) return 0;
+        int cur = Mathf.Max(this.count, 0);
+        int space = MAX_STACK_SIZE - cur;
+        if (space <= 0) return 0;
+        int to_add = Mathf.Min(count, space);
+        contents.second = cur + to_add;
+        return to_add;
+    }
+
     public bool add(item item, int count)
     {
-        if (item.name == item_name)
+        if (item == null || count <= 0 || is_pending_delete) return false;
+        if (item.name == item_name && (long)Mathf.Max(this.count, 0) + count <= MAX_STACK_SIZE)
         {
-            contents.second += count;
+            contents.second = Mathf.Max(this.count, 0) + count;
             return true;
         }
         return false;
@@ -86,21 +105,22 @@ public class inventory_slot_networked : networked
     /// item from the inventory. Returns the amount removed. </summary>
     public int remove(item item, int count)
     {
+        if (item == null || count <= 0 || is_pending_delete) return 0;
         if (item.name == item_name)
         {
-            if (count >= this.count)
+            int cur = Mathf.Max(this.count, 0);
+            if (count >= cur)
             {
                 // Remove all of the items in this slot
                 // (by deleting the slot)
-                int removed = this.count;
                 contents.second = 0;
                 delete();
-                return removed;
+                return cur;
             }
             else
             {
                 // Remove count of the items from this slot
-                contents.second -= count;
+                contents.second = cur - count;
                 return count;
             }
         }
@@ -109,18 +129,52 @@ public class inventory_slot_networked : networked
         return 0;
     }
 
-    public void pickup(bool right_click)
+    public void pickup(bool right_click, System.Action on_confirmed = null)
     {
+        if (is_pending_delete || item == null || count <= 0) return;
+
         // Work out how much to pick up
-        int to_pickup = right_click ? Mathf.Max(count / 2, 1) : count;
-        if (to_pickup > count) to_pickup = count;
+        int cur_count = count;
+        int to_pickup = right_click ? Mathf.Max(cur_count / 2, 1) : cur_count;
+        if (to_pickup > cur_count) to_pickup = cur_count;
 
-        // Set how much is left (delete if zero)
-        contents.second = count - to_pickup;
-        if (contents.second <= 0) delete();
+        // Snapshot state before server-confirmed atomic delete so at most ONE client
+        // in multiplayer can claim this slot (prevents click-spam item duplication).
+        item pickup_item = item;
+        int remaining_count = cur_count - to_pickup;
+        int slot_idx = index;
+        inventory inv = inventory;
 
-        // Update the ui to reflect that the object has been picked up
-        mouse_item.create(item, to_pickup, inventory);
+        delete(() =>
+        {
+            on_confirmed?.Invoke();
+
+            if (remaining_count > 0 && inv != null)
+            {
+                var rem = (inventory_slot_networked)client.create(
+                    inv.transform.position, "misc/networked_inventory_slot", inv);
+                rem.set_item_count_index(pickup_item, remaining_count, slot_idx);
+            }
+
+            // Guard against a second mouse_item if player rapidly clicked another slot during latency
+            var existing_mi = FindObjectOfType<mouse_item>();
+            if (existing_mi != null)
+            {
+                if (existing_mi.item != null && existing_mi.item.name == pickup_item.name &&
+                    (long)existing_mi.count + to_pickup <= MAX_STACK_SIZE)
+                {
+                    existing_mi.count += to_pickup;
+                }
+                else if (inv != null)
+                {
+                    inv.add(pickup_item, to_pickup, popup_if_player: false);
+                }
+            }
+            else
+            {
+                mouse_item.create(pickup_item, to_pickup, inv);
+            }
+        });
     }
 
 #if UNITY_EDITOR
