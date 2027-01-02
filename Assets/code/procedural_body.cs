@@ -99,8 +99,8 @@ public static class procedural_body
             shorts_waist_w = 1.10f,
             shorts_waist_d = 1.24f,
             shorts_waist_d_muscle = 0.24f,
-            shorts_leg_r = 1.13f,
-            shorts_waist_y = 0.00f
+            shorts_leg_r = 0.95f,
+            shorts_waist_y = 0.000f
         };
 
         public string format_copy()

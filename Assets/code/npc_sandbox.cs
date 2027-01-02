@@ -118,6 +118,10 @@ public class npc_sandbox : MonoBehaviour
     bool show_model_tuner = false;
     Vector2 model_tuner_scroll = Vector2.zero;
     float model_copy_flash = 0f;
+    bool show_armor_tuner = false;
+    Vector2 armor_tuner_scroll = Vector2.zero;
+    float armor_copy_flash = 0f;
+    armour_piece.LOCATION armor_tuner_slot = armour_piece.LOCATION.CHEST;
 
     // Characteristic randomization toggles
     bool rand_height = true;
@@ -147,7 +151,7 @@ public class npc_sandbox : MonoBehaviour
 
     public bool is_mouse_over_extra_panel(Vector2 gui_mouse)
     {
-        if (!active || !show_model_tuner) return false;
+        if (!active || (!show_model_tuner && !show_armor_tuner)) return false;
         float w = 315f;
         float h = Mathf.Min(Screen.height - 24f, 640f);
         Rect r = new Rect(Screen.width - w - 12f, 12f, w, h);
@@ -468,6 +472,11 @@ public class npc_sandbox : MonoBehaviour
         var b = e.ch.GetComponentInChildren<body>();
         if (b != null)
             b.set_body_build(e.body_muscle, e.top_col, e.bottom_col);
+
+        // Refit any equipped armor to the new Muscle level
+        foreach (var loc in active_gear_slots)
+            if (e.gear_indices.TryGetValue(loc, out int gi) && gi >= 0)
+                rebuild_gear_slot_visuals(e, loc);
     }
 
     static void apply_skin_color(npc_entry e)
@@ -508,7 +517,7 @@ public class npc_sandbox : MonoBehaviour
 
         if (e.ch == null || e.hair_index < 0 || e.hair_index >= all_hairstyles.Count) return;
         var chosen = all_hairstyles[e.hair_index];
-        attach_visual_piece(e.ch, chosen, e.height_scale, tint_hair: true, hair_col: e.hair_col, out_spawned: e.hair_visuals);
+        attach_visual_piece(e.ch, chosen, e.height_scale, e.body_muscle, apply_armor_tuning: false, tint_hair: true, hair_col: e.hair_col, out_spawned: e.hair_visuals);
     }
 
     void rebuild_gear_slot_visuals(npc_entry e, armour_piece.LOCATION loc)
@@ -529,7 +538,7 @@ public class npc_sandbox : MonoBehaviour
         if (!e.gear_indices.TryGetValue(loc, out int idx) || idx < 0) return;
         if (!gear_by_slot.TryGetValue(loc, out var list) || idx >= list.Count) return;
 
-        attach_visual_piece(e.ch, list[idx], e.height_scale, tint_hair: false, hair_col: Color.white, out_spawned: old_list);
+        attach_visual_piece(e.ch, list[idx], e.height_scale, e.body_muscle, !e.is_original_ref, tint_hair: false, hair_col: Color.white, out_spawned: old_list);
     }
 
     void equip_full_iron_set(npc_entry e)
@@ -575,7 +584,7 @@ public class npc_sandbox : MonoBehaviour
     }
 
     static void attach_visual_piece(
-        character ch, armour_piece prefab, float scale, bool tint_hair, Color hair_col, List<GameObject> out_spawned)
+        character ch, armour_piece prefab, float scale, float muscle, bool apply_armor_tuning, bool tint_hair, Color hair_col, List<GameObject> out_spawned)
     {
         if (ch == null || prefab == null) return;
         foreach (var al in ch.GetComponentsInChildren<armour_locator>())
@@ -586,18 +595,13 @@ public class npc_sandbox : MonoBehaviour
                 prefab.handedness != al.handedness)
                 continue;
 
-            float x_mod = al.handedness == armour_piece.HANDEDNESS.LEFT ? -1f : 1f;
             var go = new GameObject("sandbox_gear_" + prefab.name);
-            go.transform.position = al.transform.position;
-            go.transform.rotation = al.transform.rotation;
+            go.transform.position = al.transform.position + armour_locator.compute_tuned_world_offset(al, scale, muscle, apply_armor_tuning);
+            go.transform.rotation = armour_locator.compute_tuned_world_rotation(al, apply_armor_tuning);
 
-            // Match armour_locator.cs exact world-space sizing, then parent with worldPositionStays: true
-            // so Blender FBX parent scaling on the head/body rig is compensated automatically.
-            Vector3 world_scale = new Vector3(
-                x_mod * al.size.x / Mathf.Max(prefab.size.x, 1e-4f),
-                al.size.y / Mathf.Max(prefab.size.y, 1e-4f),
-                al.size.z / Mathf.Max(prefab.size.z, 1e-4f)
-            ) * scale;
+            // Match armour_locator.cs exact world-space sizing + per-slot armor tuning, then parent with
+            // worldPositionStays: true so Blender FBX parent scaling is compensated automatically.
+            Vector3 world_scale = armour_locator.compute_tuned_world_scale(al, prefab, scale, muscle, apply_armor_tuning);
 
             // Copy pure visual meshes only so offline sandbox never triggers networked item scripts
             foreach (var mf in prefab.GetComponentsInChildren<MeshFilter>(true))
@@ -790,10 +794,20 @@ public class npc_sandbox : MonoBehaviour
         GUILayout.BeginArea(new Rect(panel_rect.x + 8, panel_rect.y + 24, panel_rect.width - 16, panel_rect.height - 32));
         panel_scroll = GUILayout.BeginScrollView(panel_scroll);
 
-        // Mode switcher bar right at the top, followed by Model Tuner button
+        // Mode switcher bar right at the top, followed by Model Tuner & Armor Tuner buttons
         host.draw_mode_switcher_bar();
+        GUILayout.BeginHorizontal();
         if (GUILayout.Button(show_model_tuner ? "Model Tuner: ON" : "Model Tuner: OFF", GUILayout.Height(24)))
+        {
             show_model_tuner = !show_model_tuner;
+            if (show_model_tuner) show_armor_tuner = false;
+        }
+        if (GUILayout.Button(show_armor_tuner ? "Armor Tuner: ON" : "Armor Tuner: OFF", GUILayout.Height(24)))
+        {
+            show_armor_tuner = !show_armor_tuner;
+            if (show_armor_tuner) show_model_tuner = false;
+        }
+        GUILayout.EndHorizontal();
         GUILayout.Space(6);
 
         // 1. Lineup Generation Controls
@@ -936,6 +950,8 @@ public class npc_sandbox : MonoBehaviour
 
         if (show_model_tuner)
             draw_model_tuner_window();
+        else if (show_armor_tuner)
+            draw_armor_tuner_window();
     }
 
     void apply_arms_visibility()
@@ -993,6 +1009,109 @@ public class npc_sandbox : MonoBehaviour
         GUILayout.Space(10);
         GUILayout.Box(title, tuner_section_style, GUILayout.ExpandWidth(true));
         GUILayout.Space(3);
+    }
+
+    void rebuild_all_procedural_gear()
+    {
+        for (int i = 0; i < npcs.Count; ++i)
+        {
+            var e = npcs[i];
+            if (e == null || e.is_original_ref || e.ch == null) continue;
+            foreach (var loc in active_gear_slots)
+                if (e.gear_indices.TryGetValue(loc, out int gi) && gi >= 0)
+                    rebuild_gear_slot_visuals(e, loc);
+        }
+    }
+
+    void draw_armor_tuner_window()
+    {
+        float w = 315f;
+        float h = Mathf.Min(Screen.height - 24f, 640f);
+        Rect r = new Rect(Screen.width - w - 12f, 12f, w, h);
+        GUI.Box(r, "Armor Tuner");
+        GUILayout.BeginArea(new Rect(r.x + 8f, r.y + 24f, r.width - 16f, r.height - 32f));
+        armor_tuner_scroll = GUILayout.BeginScrollView(armor_tuner_scroll);
+
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("All Full Iron", GUILayout.Height(24)))
+        {
+            foreach (var e in npcs)
+                if (e != null && e.ch != null) equip_full_iron_set(e);
+        }
+        if (GUILayout.Button("Strip All Gear", GUILayout.Height(24)))
+        {
+            foreach (var e in npcs)
+                if (e != null && e.ch != null) strip_npc_gear(e);
+        }
+        GUILayout.EndHorizontal();
+
+        draw_tuner_section_header("Select Armor Slot");
+        int per_row = 3;
+        for (int i = 0; i < ALL_SLOTS.Length; i += per_row)
+        {
+            GUILayout.BeginHorizontal();
+            for (int j = i; j < Mathf.Min(i + per_row, ALL_SLOTS.Length); ++j)
+            {
+                var loc = ALL_SLOTS[j];
+                bool sel = (loc == armor_tuner_slot);
+                string lbl = sel ? ("[" + loc + "]") : loc.ToString();
+                if (GUILayout.Button(lbl, GUILayout.Height(22)))
+                    armor_tuner_slot = loc;
+            }
+            GUILayout.EndHorizontal();
+        }
+
+        var st = armour_locator.get_slot_tuning(armor_tuner_slot);
+        var d = armour_locator.default_slot_tuning(armor_tuner_slot);
+        bool changed = false;
+
+        draw_tuner_section_header(armor_tuner_slot + " — Scale");
+        changed |= draw_tuner_slider("Scale X",      ref st.scale.x,      0.50f, 1.80f, d.scale.x);
+        changed |= draw_tuner_slider("Scale Y",      ref st.scale.y,      0.40f, 1.80f, d.scale.y);
+        changed |= draw_tuner_slider("Scale Z",      ref st.scale.z,      0.50f, 1.80f, d.scale.z);
+        changed |= draw_tuner_slider("Muscle Scale", ref st.muscle_scale, 0.00f, 1.20f, d.muscle_scale);
+
+        draw_tuner_section_header(armor_tuner_slot + " — Position Offset");
+        changed |= draw_tuner_slider("Pos X (Out/In)", ref st.pos_offset.x, -0.12f, 0.12f, d.pos_offset.x, "0.000");
+        changed |= draw_tuner_slider("Pos Y (Up/Dn)",  ref st.pos_offset.y, -0.12f, 0.12f, d.pos_offset.y, "0.000");
+        changed |= draw_tuner_slider("Pos Z (Fwd/Bk)", ref st.pos_offset.z, -0.12f, 0.12f, d.pos_offset.z, "0.000");
+
+        draw_tuner_section_header(armor_tuner_slot + " — Rotation (Deg)");
+        changed |= draw_tuner_slider("Rot X (Pitch)", ref st.rot_offset.x, -180f, 180f, d.rot_offset.x, "0.#");
+        changed |= draw_tuner_slider("Rot Y (Yaw)",   ref st.rot_offset.y, -180f, 180f, d.rot_offset.y, "0.#");
+        changed |= draw_tuner_slider("Rot Z (Roll)",  ref st.rot_offset.z, -180f, 180f, d.rot_offset.z, "0.#");
+
+        GUILayout.Space(10);
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("Reset Slot", GUILayout.Height(24)))
+        {
+            st = d;
+            changed = true;
+        }
+        if (GUILayout.Button("Reset All", GUILayout.Height(24)))
+        {
+            armour_locator.reset_all_tuning();
+            st = armour_locator.get_slot_tuning(armor_tuner_slot);
+            rebuild_all_procedural_gear();
+        }
+        GUILayout.EndHorizontal();
+
+        GUILayout.Space(4);
+        string copy_lbl = (Time.realtimeSinceStartup - armor_copy_flash < 1.5f) ? "Copied!" : "Copy Armor Settings";
+        if (GUILayout.Button(copy_lbl, GUILayout.Height(26)))
+        {
+            GUIUtility.systemCopyBuffer = armour_locator.format_copy_all();
+            armor_copy_flash = Time.realtimeSinceStartup;
+        }
+
+        if (changed)
+        {
+            armour_locator.set_slot_tuning(armor_tuner_slot, st);
+            rebuild_all_procedural_gear();
+        }
+
+        GUILayout.EndScrollView();
+        GUILayout.EndArea();
     }
 
     void draw_model_tuner_window()

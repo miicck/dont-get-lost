@@ -159,18 +159,20 @@ public class arm : MonoBehaviour, IArmController
         bool is_settler = GetComponentInParent<settler>() != null;
         bool use_proc_settler = is_settler && use_procedural_mesh;
         float forearm_scale = use_proc_settler ? 0.66f : 1.0f;
-        float forearm_mesh_scale = use_proc_settler ? 0.62f : 1.0f;
+        raw_elbow.SetParent(elbow_new, worldPositionStays: true);
         if (Mathf.Abs(forearm_scale - 1f) > 1e-3f)
         {
-            Transform forearm_holder = new GameObject("forearm_mesh_scale").transform;
-            forearm_holder.SetParent(elbow_new, false);
-            raw_elbow.SetParent(forearm_holder, worldPositionStays: true);
-            forearm_holder.localScale = new Vector3(1f, forearm_mesh_scale, 1f);
             hand.position = elbow_new.position - elbow_new.up * (orig_forearm_length * forearm_scale);
-        }
-        else
-        {
-            raw_elbow.SetParent(elbow_new, worldPositionStays: true);
+            // Shift forearm armour_locator(s) smoothly along the trimmed forearm WITHOUT non-uniform parent scaling
+            // (non-uniform parent scale would shear rotated forearm armor!)
+            foreach (var al in raw_elbow.GetComponentsInChildren<armour_locator>(true))
+            {
+                if (al.location != armour_piece.LOCATION.FOREARM) continue;
+                Vector3 rel = al.transform.position - elbow_new.position;
+                float along = Vector3.Dot(rel, -elbow_new.up);
+                al.transform.position -= (-elbow_new.up) * (along * (1f - forearm_scale));
+                al.refresh_equipped_fit();
+            }
         }
 
         elbow = elbow_new;

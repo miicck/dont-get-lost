@@ -620,6 +620,8 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         var b = GetComponentInChildren<body>();
         if (b != null)
             b.set_body_build(m, top_c, bot_c);
+        foreach (var al in armour_locators())
+            al.refresh_equipped_fit();
     }
 
     public override void on_create()
