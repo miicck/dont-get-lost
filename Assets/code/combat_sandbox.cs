@@ -87,15 +87,6 @@ public class combat_sandbox : MonoBehaviour
     MODEL_POSE active_model_pose = MODEL_POSE.NONE;
     GameObject world_xyz_gizmo;
     List<GameObject> hand_axis_markers = new List<GameObject>();
-    public class smooth_hand_mesh
-    {
-        public Mesh mesh;
-        public Vector3[] work_verts;
-        public float palm_sign;
-        public bool is_right;
-        public float last_grip = -999f;
-    }
-    List<smooth_hand_mesh> smooth_hands = new List<smooth_hand_mesh>();
     GameObject weapon_orient_markers;
     GameObject hit_zone_root;
     GameObject hit_zone_low;
@@ -472,244 +463,15 @@ public class combat_sandbox : MonoBehaviour
         }
     }
 
-    Material get_character_skin_material(character c)
-    {
-        if (c != null)
-        {
-            var sk = c.GetComponentInChildren<skin>();
-            if (sk != null)
-            {
-                var r = sk.GetComponent<Renderer>();
-                if (r != null && r.sharedMaterial != null)
-                    return r.sharedMaterial;
-            }
-        }
-        return Resources.Load<Material>("materials/standard_shader/skin")
-            ?? make_unlit_color_mat(new Color(0.82f, 0.65f, 0.52f, 1f));
-    }
-
-    // Main hand ring cross-sections: (half_thickness_x, half_width_z, superellipse_exp)
-    static readonly float[] HAND_RING_RX  = { 0.017f, 0.018f, 0.016f, 0.014f, 0.012f, 0.010f, 0.005f };
-    static readonly float[] HAND_RING_RZ  = { 0.020f, 0.024f, 0.031f, 0.032f, 0.030f, 0.024f, 0.014f };
-    static readonly float[] HAND_RING_EXP = { 1.00f,  0.92f,  0.78f,  0.74f,  0.74f,  0.80f,  0.92f  };
-    static readonly float[] HAND_SEG_LEN  = { 0.020f, 0.026f, 0.026f, 0.028f, 0.024f, 0.014f }; // r0->r1 .. r5->r6
-    // Target cumulative bend angles (deg) at grip=1.0: negative = palm bows outward (-palm_sign*X),
-    // positive = fingers curl around bottom & up front of the X=0 cup hole in line with the forearm
-    static readonly float[] HAND_SEG_ANG1 = { 0f, -36f, -24f, 44f, 118f, 168f };
-
-    // 2-segment thumb ring cross-sections & segment lengths
-    static readonly float[] THUMB_RING_RX = { 0.012f, 0.011f, 0.010f, 0.008f, 0.005f };
-    static readonly float[] THUMB_RING_RZ = { 0.014f, 0.013f, 0.011f, 0.009f, 0.006f };
-    static readonly float[] THUMB_SEG_LEN = { 0.018f, 0.018f, 0.015f, 0.009f }; // T0->T1 .. T3->T4
-
-    /// <summary> Builds ONE continuous smooth low-poly lofted hand mesh (wrist -> palm -> fingers -> rounded tip
-    /// + 2-segment articulated thumb) with a kinematic spine so cupping bows the palm slightly outward,
-    /// keeps the cup hole centered in line with the forearm, and bends the thumb oppositely parallel to the index side. </summary>
-    static smooth_hand_mesh build_smooth_hand_mesh(float palm_sign, bool is_right)
-    {
-        const int SIDES = 8;
-        const int MAIN_RINGS = 7;
-        const int THUMB_RINGS = 5;
-        // Main: 7*8 + wrist_cap + tip = 58 verts; Thumb: 5*8 + base_cap + tip = 42 verts -> 100 verts total
-        int total_verts = MAIN_RINGS * SIDES + 2 + THUMB_RINGS * SIDES + 2;
-        var tris = new List<int>(440);
-
-        void stitch_rings(int r0, int r1)
-        {
-            for (int k = 0; k < SIDES; ++k)
-            {
-                int kn = (k + 1) % SIDES;
-                int v00 = r0 + k;
-                int v01 = r0 + kn;
-                int v10 = r1 + k;
-                int v11 = r1 + kn;
-                tris.Add(v00); tris.Add(v01); tris.Add(v11);
-                tris.Add(v00); tris.Add(v11); tris.Add(v10);
-            }
-        }
-
-        // Main hand triangles
-        int r_base = 0;
-        for (int r = 0; r < MAIN_RINGS - 1; ++r)
-            stitch_rings(r_base + r * SIDES, r_base + (r + 1) * SIDES);
-
-        int wrist_cap_idx = MAIN_RINGS * SIDES;
-        for (int k = 0; k < SIDES; ++k)
-        {
-            int kn = (k + 1) % SIDES;
-            tris.Add(r_base + kn); tris.Add(r_base + k); tris.Add(wrist_cap_idx);
-        }
-
-        int tip_idx = wrist_cap_idx + 1;
-        int last_ring = (MAIN_RINGS - 1) * SIDES;
-        for (int k = 0; k < SIDES; ++k)
-        {
-            int kn = (k + 1) % SIDES;
-            tris.Add(last_ring + k); tris.Add(last_ring + kn); tris.Add(tip_idx);
-        }
-
-        // 2-segment thumb triangles
-        int thumb_start = tip_idx + 1;
-        for (int r = 0; r < THUMB_RINGS - 1; ++r)
-            stitch_rings(thumb_start + r * SIDES, thumb_start + (r + 1) * SIDES);
-
-        int t_base_cap_idx = thumb_start + THUMB_RINGS * SIDES;
-        for (int k = 0; k < SIDES; ++k)
-        {
-            int kn = (k + 1) % SIDES;
-            tris.Add(thumb_start + kn); tris.Add(thumb_start + k); tris.Add(t_base_cap_idx);
-        }
-
-        int t_tip_idx = t_base_cap_idx + 1;
-        int t_last = thumb_start + (THUMB_RINGS - 1) * SIDES;
-        for (int k = 0; k < SIDES; ++k)
-        {
-            int kn = (k + 1) % SIDES;
-            tris.Add(t_last + k); tris.Add(t_last + kn); tris.Add(t_tip_idx);
-        }
-
-        var sh = new smooth_hand_mesh
-        {
-            mesh = new Mesh { name = "smooth_lowpoly_hand" },
-            work_verts = new Vector3[total_verts],
-            palm_sign = palm_sign,
-            is_right = is_right
-        };
-        sh.mesh.MarkDynamic();
-        write_hand_verts_for_grip(sh, 0f);
-        sh.mesh.SetVertices(sh.work_verts);
-        sh.mesh.SetTriangles(tris, 0);
-        sh.mesh.RecalculateNormals();
-        sh.mesh.RecalculateBounds();
-        sh.last_grip = 0f;
-        return sh;
-    }
-
-    static void write_hand_verts_for_grip(smooth_hand_mesh sh, float g)
-    {
-        const int SIDES = 8;
-        const int MAIN_RINGS = 7;
-        const int THUMB_RINGS = 5;
-        float s = sh.palm_sign;
-        Vector3[] verts = sh.work_verts;
-
-        // --- 1. Main hand kinematic spine (constant segment lengths at every grip 0..1) ---
-        Vector3[] m_pos = new Vector3[MAIN_RINGS];
-        float[] m_ang = new float[MAIN_RINGS];
-        m_pos[0] = new Vector3(0f, +0.024f, 0f);
-        m_ang[0] = 0f;
-
-        for (int i = 0; i < MAIN_RINGS - 1; ++i)
-        {
-            float seg_deg = HAND_SEG_ANG1[i] * g;
-            float rad = seg_deg * Mathf.Deg2Rad;
-            Vector3 step = new Vector3(s * Mathf.Sin(rad), -Mathf.Cos(rad), 0f) * HAND_SEG_LEN[i];
-            m_pos[i + 1] = m_pos[i] + step;
-            // Smooth ring normal tilt as average of incoming and outgoing segment angles
-            float next_deg = (i + 1 < HAND_SEG_ANG1.Length) ? HAND_SEG_ANG1[i + 1] * g : seg_deg;
-            m_ang[i + 1] = (i == MAIN_RINGS - 2) ? seg_deg : 0.5f * (seg_deg + next_deg);
-        }
-
-        int idx = 0;
-        for (int r = 0; r < MAIN_RINGS; ++r)
-        {
-            Quaternion rot = Quaternion.Euler(0f, 0f, s * m_ang[r]);
-            float rx = HAND_RING_RX[r];
-            float rz = HAND_RING_RZ[r];
-            float exp = HAND_RING_EXP[r];
-            for (int k = 0; k < SIDES; ++k)
-            {
-                float a = (k / (float)SIDES) * Mathf.PI * 2f;
-                float ca = Mathf.Cos(a);
-                float sa = Mathf.Sin(a);
-                Vector3 local_pt = new Vector3(
-                    Mathf.Sign(ca) * Mathf.Pow(Mathf.Abs(ca), exp) * rx,
-                    0f,
-                    Mathf.Sign(sa) * Mathf.Pow(Mathf.Abs(sa), exp) * rz);
-                verts[idx++] = m_pos[r] + rot * local_pt;
-            }
-        }
-
-        // Wrist cap
-        verts[idx++] = new Vector3(0f, +0.027f, 0f);
-        // Fingertip vertex
-        float tip_rad = (188f * g) * Mathf.Deg2Rad;
-        verts[idx++] = m_pos[MAIN_RINGS - 1] + new Vector3(s * Mathf.Sin(tip_rad), -Mathf.Cos(tip_rad), 0f) * 0.006f;
-
-        // --- 2. 2-Segment Thumb kinematic spine (stays parallel to +Z index edge, bends opposite to meet fingertips) ---
-        Vector3 t_open_dir = new Vector3(s * 0.16f, -0.74f, 0.65f).normalized;
-        Vector3[] t_cup_dirs =
-        {
-            new Vector3(s * 0.72f, -0.10f,  0.68f).normalized, // T0->T1: emerge to +Z index edge & forward
-            new Vector3(s * 0.96f, -0.22f,  0.16f).normalized, // T1->T2: arch over top of X=0 cup hole (parallel to index side)
-            new Vector3(-s * 0.08f, -0.99f, -0.10f).normalized, // T2->T3: bend DOWN opposite to fingers
-            new Vector3(-s * 0.35f, -0.92f, -0.16f).normalized  // T3->T4: curl slightly inward to meet fingertips
-        };
-
-        Vector3[] t_pos = new Vector3[THUMB_RINGS];
-        Vector3[] t_seg_dir = new Vector3[THUMB_RINGS - 1];
-        // Root follows the slight outward palm bow so the thumb never detaches from the palm
-        t_pos[0] = Vector3.Lerp(m_pos[1], m_pos[2], 0.45f) + new Vector3(0f, 0f, 0.015f);
-
-        for (int i = 0; i < THUMB_RINGS - 1; ++i)
-        {
-            t_seg_dir[i] = Vector3.Slerp(t_open_dir, t_cup_dirs[i], g).normalized;
-            t_pos[i + 1] = t_pos[i] + t_seg_dir[i] * THUMB_SEG_LEN[i];
-        }
-
-        for (int r = 0; r < THUMB_RINGS; ++r)
-        {
-            Vector3 tan = (r == 0) ? t_seg_dir[0]
-                        : (r == THUMB_RINGS - 1) ? t_seg_dir[THUMB_RINGS - 2]
-                        : (t_seg_dir[r - 1] + t_seg_dir[r]).normalized;
-            Quaternion rot = Quaternion.FromToRotation(Vector3.down, tan);
-            float rx = THUMB_RING_RX[r];
-            float rz = THUMB_RING_RZ[r];
-            for (int k = 0; k < SIDES; ++k)
-            {
-                float a = (k / (float)SIDES) * Mathf.PI * 2f;
-                Vector3 local_pt = new Vector3(Mathf.Cos(a) * rx, 0f, Mathf.Sin(a) * rz);
-                verts[idx++] = t_pos[r] + rot * local_pt;
-            }
-        }
-
-        // Thumb base cap & tip cap
-        verts[idx++] = t_pos[0] - t_seg_dir[0] * 0.003f;
-        verts[idx++] = t_pos[THUMB_RINGS - 1] + t_seg_dir[THUMB_RINGS - 2] * 0.004f;
-    }
-
-    void clear_smooth_hands()
-    {
-        for (int i = 0; i < smooth_hands.Count; ++i)
-            if (smooth_hands[i].mesh != null) Destroy(smooth_hands[i].mesh);
-        smooth_hands.Clear();
-    }
-
     void add_hand_markers(character c)
     {
         hand_axis_markers.Clear();
-        clear_smooth_hands();
         if (c == null) return;
-        Material skin_mat = get_character_skin_material(c);
 
-        // Single continuous smooth low-poly hand mesh per hand (matches the foot's blended low-poly style)
+        // Subtle RGB dots on each hand so wrist pitch/yaw/roll directions stay readable without clutter
         foreach (var a in c.GetComponentsInChildren<arm>())
         {
             if (a.hand == null) continue;
-            bool is_right = Vector3.Dot(a.transform.position - c.transform.position, c.transform.right) > 0f;
-            float palm_sign = is_right ? -1f : 1f; // -X is palm on right hand, +X is palm on left hand
-
-            var sh = build_smooth_hand_mesh(palm_sign, is_right);
-            smooth_hands.Add(sh);
-
-            var hand_go = new GameObject("hand_smooth_lowpoly");
-            hand_go.transform.position = a.hand.position;
-            hand_go.transform.rotation = a.hand.rotation;
-            hand_go.AddComponent<MeshFilter>().sharedMesh = sh.mesh;
-            hand_go.AddComponent<MeshRenderer>().sharedMaterial = skin_mat;
-            hand_go.transform.SetParent(a.hand, worldPositionStays: true);
-
-            // Subtle RGB dots on the hand so wrist pitch/yaw/roll directions stay readable without clutter
             var triad = new GameObject("hand_axes");
             triad.transform.position = a.hand.position;
             triad.transform.rotation = a.hand.rotation;
@@ -720,58 +482,13 @@ public class combat_sandbox : MonoBehaviour
         }
     }
 
-    /// <summary> Attaches single continuous smooth low-poly procedural hands to every arm on a character,
-    /// scaled cleanly to height_scale and tinted with skin_col. </summary>
-    public static void attach_smooth_hands_to(
-        character c, Material base_skin_mat, Color skin_col, float height_scale, List<smooth_hand_mesh> out_hands)
-    {
-        if (c == null || out_hands == null) return;
-        foreach (var a in c.GetComponentsInChildren<arm>())
-        {
-            if (a.hand == null) continue;
-            bool is_right = Vector3.Dot(a.transform.position - c.transform.position, c.transform.right) > 0f;
-            float palm_sign = is_right ? -1f : 1f;
-
-            var sh = build_smooth_hand_mesh(palm_sign, is_right);
-            out_hands.Add(sh);
-
-            var hand_go = new GameObject("hand_smooth_lowpoly");
-            hand_go.transform.position = a.hand.position;
-            hand_go.transform.rotation = a.hand.rotation;
-            hand_go.transform.localScale = Vector3.one * height_scale;
-            hand_go.AddComponent<MeshFilter>().sharedMesh = sh.mesh;
-            var mr = hand_go.AddComponent<MeshRenderer>();
-            if (base_skin_mat != null) mr.sharedMaterial = base_skin_mat;
-            utils.set_color(mr.material, skin_col);
-            hand_go.AddComponent<skin>();
-            hand_go.transform.SetParent(a.hand, worldPositionStays: true);
-        }
-    }
-
-    public static void update_smooth_hands_list(List<smooth_hand_mesh> hands, float right_grip, float left_grip)
-    {
-        if (hands == null) return;
-        for (int h = 0; h < hands.Count; ++h)
-        {
-            var sh = hands[h];
-            if (sh.mesh == null) continue;
-
-            float g = Mathf.Clamp01(sh.is_right ? right_grip : left_grip);
-            if (Mathf.Abs(sh.last_grip - g) < 0.002f) continue;
-            sh.last_grip = g;
-
-            write_hand_verts_for_grip(sh, g);
-            sh.mesh.SetVertices(sh.work_verts);
-            sh.mesh.RecalculateNormals();
-            sh.mesh.RecalculateBounds();
-        }
-    }
-
     /// <summary> Smoothly cups/grips each hand independently from 0.0 (completely flat open hand)
     /// to 1.0 (full O-shaped cup centered on the forearm line, with the 2-segment thumb meeting the fingertips). </summary>
     void update_hand_grip(float right_grip, float left_grip)
     {
-        update_smooth_hands_list(smooth_hands, right_grip, left_grip);
+        if (settler_char == null) return;
+        foreach (var a in settler_char.GetComponentsInChildren<arm>())
+            a.set_hand_grip(a.is_right_arm ? right_grip : left_grip);
     }
 
     void reset_weapon_transforms()
@@ -1483,8 +1200,8 @@ public class combat_sandbox : MonoBehaviour
             if (Input.GetKey(KeyCode.S)) move -= cam_fw;
             if (Input.GetKey(KeyCode.D)) move += cam_right;
             if (Input.GetKey(KeyCode.A)) move -= cam_right;
-            if (Input.GetKey(KeyCode.E)) move += Vector3.up;
-            if (Input.GetKey(KeyCode.Q)) move -= Vector3.up;
+            if (Input.GetKey(KeyCode.E) || Input.GetKey(KeyCode.R)) move += Vector3.up;
+            if (Input.GetKey(KeyCode.Q) || Input.GetKey(KeyCode.F)) move -= Vector3.up;
 
             if (move.sqrMagnitude > 1e-4f)
                 camera_pan_offset += move.normalized * (pan_speed * Time.unscaledDeltaTime);
@@ -2699,7 +2416,6 @@ public class combat_sandbox : MonoBehaviour
     void OnDestroy()
     {
         clear_crumble_debris();
-        clear_smooth_hands();
         Time.timeScale = 1f;
     }
 }

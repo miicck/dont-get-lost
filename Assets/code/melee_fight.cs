@@ -39,6 +39,11 @@ public class melee_fight : character_interactable
         base.on_unassign(c);
         weapon_trail.clear_on(c);
         set_combat_posture(c, false, COMBAT_STANCE.FISTS);
+        if (c != null)
+        {
+            foreach (var a in c.GetComponentsInChildren<arm>())
+                a.set_hand_grip(0.22f);
+        }
         if (c is settler s)
             s.set_held_combat_weapon(s.equipped_melee_weapon(), drawn: false);
     }
@@ -413,6 +418,7 @@ public class melee_fight : character_interactable
             float elbow_out = is_right ? sp.right_elbow_out : sp.left_elbow_out;
             a.update_to_grab(a.nearest_in_reach(guard), elbow_out);
             a.set_wrist_rotation(combat_anim_clip.guard_wrist_rot(stance, is_right));
+            a.set_hand_grip(is_right ? sp.right_grip : sp.left_grip);
         }
     }
 
@@ -429,6 +435,7 @@ public class melee_fight : character_interactable
         var b = c.GetComponentInChildren<body>();
         Vector3 belt_pos = (b != null ? b.transform.position : c.transform.position + Vector3.up * 0.9f)
             - right * 0.14f + fw * 0.06f;
+        var sp = combat_anim_clip.get_stance_pose(stance);
         Quaternion guard_wrist = combat_anim_clip.guard_wrist_rot(stance);
 
         for (int i = 0; i < arms.Length; ++i)
@@ -438,6 +445,8 @@ public class melee_fight : character_interactable
             bool is_right = Vector3.Dot(a.transform.position - c.transform.position, right) > 0f;
             Vector3 guard = guard_hand_position(c, a, is_right, fw, right, stance);
             Vector3 rest = a.shoulder.position - Vector3.up * (a.total_length * 0.85f);
+            float target_grip = is_right ? sp.right_grip : sp.left_grip;
+            a.set_hand_grip(drawing ? Mathf.Lerp(0.22f, target_grip, progress) : Mathf.Lerp(target_grip, 0.22f, progress));
 
             if (!is_right)
             {
@@ -543,6 +552,7 @@ public class melee_fight : character_interactable
             a.update_to_grab(a.nearest_in_reach(target), elbow_out);
             Quaternion off_wrist = combat_anim_clip.guard_wrist_rot(stance, is_right);
             a.set_wrist_rotation(is_active ? active_wrist : off_wrist);
+            a.set_hand_grip(is_right ? sp.right_grip : sp.left_grip);
         }
     }
 }

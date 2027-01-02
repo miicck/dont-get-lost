@@ -48,6 +48,7 @@ public class arm : MonoBehaviour, IArmController
     public float forearm_ratio => total_length > 1e-4f ? forearm_length / total_length : 0.5f;
     public float extension => (hand.position - shoulder.position).magnitude / total_length;
     public float in_front_amount => Vector3.Dot(hand.position - shoulder.position, shoulder.forward) / total_length;
+    public bool is_right_arm => elbow_side > 0f;
     public float current_deltoid_world_radius =>
         (measured_arm_radius > 0f ? measured_arm_radius : bicep_length * 0.115f)
         * (0.86f + Mathf.Clamp01(arm_muscle) * 0.66f * 0.38f);
@@ -66,7 +67,9 @@ public class arm : MonoBehaviour, IArmController
     bool has_init_arm_local_pos = false;
     float measured_arm_radius = -1f;
     Material cached_skin_mat;
+    Color? initial_skin_tint;
     GameObject procedural_arm_go;
+    procedural_limb.smooth_hand_mesh procedural_hand;
     float elbow_side = 1f;
     int external_control_frame = -1;
     readonly List<Mesh> runtime_forearm_meshes = new List<Mesh>();
@@ -200,11 +203,31 @@ public class arm : MonoBehaviour, IArmController
             : (transform.parent != null ? transform.parent.position : transform.position);
         elbow_side = Vector3.Dot(shoulder.position - body_center, initial_shoulder.right) >= 0f ? 1f : -1f;
 
-        // Capture initial shoulder socket placement & apply procedural shoulder height/width scaling with Muscle/Fat
+        // Capture initial shoulder socket placement & apply procedural shoulder height/width scaling with Muscle
         init_arm_local_pos = transform.localPosition;
         has_init_arm_local_pos = true;
         if (use_proc_settler)
+        {
             apply_shoulder_placement();
+            setup_procedural_hand(owner);
+        }
+    }
+
+    void setup_procedural_hand(character owner)
+    {
+        if (hand == null || procedural_hand != null) return;
+        bool is_right = elbow_side > 0f;
+        float palm_sign = is_right ? -1f : 1f;
+        float char_scale = owner != null ? Mathf.Max(owner.transform.lossyScale.y, 1e-3f) : 1f;
+        procedural_hand = procedural_limb.attach_procedural_hand(
+            hand, palm_sign, is_right, char_scale, cached_skin_mat, initial_skin_tint, initial_grip: 0.22f);
+    }
+
+    /// <summary> Smoothly updates this arm's procedural hand grip (0 = open flat, 1 = full cup/fist). </summary>
+    public void set_hand_grip(float grip)
+    {
+        if (procedural_hand != null)
+            procedural_limb.update_hand_grip(procedural_hand, grip);
     }
 
     void apply_shoulder_placement()
@@ -247,14 +270,14 @@ public class arm : MonoBehaviour, IArmController
         elbow_joint.SetParent(transform, false);
         sync_elbow_joint();
 
-        Color? initial_tint = null;
+        initial_skin_tint = null;
         if (orig_rend != null)
         {
             var orig_skin = orig_rend.GetComponent<skin>();
-            if (orig_skin != null) initial_tint = orig_skin.color;
+            if (orig_skin != null) initial_skin_tint = orig_skin.color;
         }
 
-        build_or_replace_procedural_arm(initial_tint);
+        build_or_replace_procedural_arm(initial_skin_tint);
 
         // Disable ONLY the rigid bicep/forearm skin MeshRenderers (keep armor locators & hand attachments intact!)
         disable_limb_skin_renderers(raw_shoulder);
@@ -351,6 +374,11 @@ public class arm : MonoBehaviour, IArmController
         for (int i = 0; i < runtime_forearm_meshes.Count; ++i)
             if (runtime_forearm_meshes[i] != null) Destroy(runtime_forearm_meshes[i]);
         runtime_forearm_meshes.Clear();
+        if (procedural_hand != null && procedural_hand.mesh != null)
+        {
+            Destroy(procedural_hand.mesh);
+            procedural_hand.mesh = null;
+        }
     }
 
     /// <summary> Smoothly returns the arm and wrist to their natural resting pose. </summary>

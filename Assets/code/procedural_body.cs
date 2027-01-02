@@ -35,6 +35,12 @@ public static class procedural_body
         public float collar_y_off;    // Collar height offset (* torso_h)
         public float neck_base_width; // Base FBX neck diameter scale (applies on Lean & all builds)
         public float neck_muscle_extra; // Extra neck thickening with muscle
+        public float head_jaw_taper;    // Smooth V-taper from temples down to chin
+        public float head_chin_proj;    // Smooth chin projection
+        public float head_chin_height;  // Vertical height of under-chin shelf (0.20..0.34)
+        public float head_brow_curve;   // Smooth forehead & upper-brow dome curvature
+        public float head_occiput;      // Back-of-head / occiput fullness
+        public float head_neck_fwd;     // Neck forward(+)/backward(-) offset under skull
         public float waist_rx_mult;   // Waist width multiplier
         public float waist_rz_mult;   // Waist depth multiplier
         public float shirt_sh_rx_add; // Shirt shoulder outer reach (* avg_arm_r beyond sh_half_w)
@@ -46,6 +52,11 @@ public static class procedural_body
         public float shirt_top_cut;   // Upper outer shoulder ring scale
         public float shirt_mid_cut;   // Mid outer shoulder ring scale
         public float shirt_low_cut;   // Lower outer shoulder taper
+        public float shorts_waist_w;  // Shorts pelvis/waistband width clearance (* hips_outer_rx)
+        public float shorts_waist_d;  // Shorts pelvis/waistband depth clearance (* hips_rz)
+        public float shorts_waist_d_muscle; // Extra shorts waist depth/width clearance scaling with Muscle
+        public float shorts_leg_r;    // Shorts thigh leg radius clearance (* shorts_local_r)
+        public float shorts_waist_y;  // Shorts waistband height offset (* torso_h)
 
         public static shoulder_tuning defaults => new shoulder_tuning
         {
@@ -64,10 +75,16 @@ public static class procedural_body
             head_width = 1.00f,
             head_height = 1.00f,
             head_depth = 1.16f,
-            neck_r_mult = 0.10f,
-            collar_y_off = 0.102f,
+            neck_r_mult = 0.18f,
+            collar_y_off = 0.098f,
             neck_base_width = 1.00f,
             neck_muscle_extra = 0.28f,
+            head_jaw_taper = 1.02f,
+            head_chin_proj = 1.00f,
+            head_chin_height = 0.29f,
+            head_brow_curve = 1.00f,
+            head_occiput = 1.00f,
+            head_neck_fwd = 0.03f,
             waist_rx_mult = 0.92f,
             waist_rz_mult = 0.98f,
             shirt_sh_rx_add = 0.76f,
@@ -78,7 +95,12 @@ public static class procedural_body
             shirt_hem_mult = 1.14f,
             shirt_top_cut = 0.89f,
             shirt_mid_cut = 0.86f,
-            shirt_low_cut = 0.45f
+            shirt_low_cut = 0.45f,
+            shorts_waist_w = 1.12f,
+            shorts_waist_d = 1.24f,
+            shorts_waist_d_muscle = 0.24f,
+            shorts_leg_r = 1.13f,
+            shorts_waist_y = 0.00f
         };
 
         public string format_copy()
@@ -90,13 +112,17 @@ public static class procedural_body
                 "TrapRX={3:0.00} | TrapSideY={4:0.00} | ArmpitDrop={5:0.00} | ArmpitRX={6:0.00} | LowRed={7:0.00}\n" +
                 "R0={8:0.00} | R1={9:0.00} | DeltLift={10:0.00} | Waist=({11:0.00}, {12:0.00})\n" +
                 "HeadDrop={13:0.000} | HeadScale=({14:0.00}, {15:0.00}, {16:0.00}) | NeckR={17:0.00} | CollarY={18:0.000} | NeckWidth={19:0.00} | NeckMuscle={20:0.00}\n" +
-                "Shirt=(ShW:{21:0.00}, ShTopY:{22:0.00}, ShDepth:{23:0.00}, ShMusc:{24:0.00}, Clear:{25:0.000}, Hem:{26:0.00}, Cut:({27:0.00}, {28:0.00}, {29:0.00}))",
+                "HeadShape=(JawTaper:{30:0.00}, ChinProj:{31:0.00}, ChinY:{32:0.00}, Brow:{33:0.00}, Occiput:{34:0.00}, NeckFwd:{35:0.00})\n" +
+                "Shirt=(ShW:{21:0.00}, ShTopY:{22:0.00}, ShDepth:{23:0.00}, ShMusc:{24:0.00}, Clear:{25:0.000}, Hem:{26:0.00}, Cut:({27:0.00}, {28:0.00}, {29:0.00}))\n" +
+                "Shorts=(WaistW:{36:0.00}, WaistD:{37:0.00}, WaistDM:{38:0.00}, LegR:{39:0.00}, WaistY:{40:0.000})",
                 socket_out, arm_in_out, socket_up,
                 trap_rx_mult, trap_side_y, armpit_drop, armpit_rx_mult, lower_red_drop,
                 r0_mult, r1_mult, deltoid_lift, waist_rx_mult, waist_rz_mult,
                 head_drop, head_width, head_height, head_depth, neck_r_mult, collar_y_off, neck_base_width, neck_muscle_extra,
                 shirt_sh_rx_add, shirt_sh_top_y, shirt_sh_rz, shirt_sh_muscle, shirt_cloth_s, shirt_hem_mult,
-                shirt_top_cut, shirt_mid_cut, shirt_low_cut);
+                shirt_top_cut, shirt_mid_cut, shirt_low_cut,
+                head_jaw_taper, head_chin_proj, head_chin_height, head_brow_curve, head_occiput, head_neck_fwd,
+                shorts_waist_w, shorts_waist_d, shorts_waist_d_muscle, shorts_leg_r, shorts_waist_y);
         }
     }
 
@@ -275,13 +301,16 @@ public static class procedural_body
         }
 
         // ============================================================
-        // 2. SINGLE-CREATION SHORTS OVERLAY (Wider clearance over nude pelvis & bare thighs -> zero Crouch poke-through!)
+        // 2. SINGLE-CREATION SHORTS OVERLAY (Wider clearance over nude pelvis & bare thighs -> zero Crouch/shirtless poke-through!)
         // ============================================================
+        float shorts_wy = waist_y + torso_h * tuning.shorts_waist_y;
+        float sw_w = tuning.shorts_waist_w + m * tuning.shorts_waist_d_muscle * 0.45f;
+        float sw_d = tuning.shorts_waist_d + m * tuning.shorts_waist_d_muscle;
         Mesh shorts_mesh = build_welded_shorts(
             body_root, left_leg.hip, right_leg.hip,
             lh, lk, rh, rk,
-            center_x, center_z, hip_mid.y, waist_y, torso_h,
-            hips_outer_rx * 1.08f, hips_rz * 1.12f, waist_rz * 1.08f, shorts_local_r * 1.13f,
+            center_x, center_z, hip_mid.y, shorts_wy, torso_h,
+            hips_outer_rx * sw_w, hips_rz * sw_d, waist_rz * sw_d, shorts_local_r * tuning.shorts_leg_r,
             body_exp, m, pants_mat,
             out SkinnedMeshRenderer shorts_smr);
         if (shorts_mesh != null && shorts_smr != null)
@@ -336,8 +365,8 @@ public static class procedural_body
         Mesh shirt_mesh = build_lofted_mesh(
             "procedural_shirt_overlay", shirt_rings, 12,
             new Vector3(center_x, hem_y - torso_h * 0.012f, center_z),
-            new Vector3(center_x, collar_y + torso_h * 0.016f, center_z),
-            include_caps: false);
+            new Vector3(center_x, collar_y + torso_h * 0.010f, center_z),
+            include_caps: true);
         res.meshes.Add(shirt_mesh);
 
         res.torso_go = new GameObject("procedural_shirt_overlay");
@@ -676,9 +705,9 @@ public static class procedural_body
             hip_y + torso_h * 0.08f,
             hip_y - torso_h * 0.01f
         };
-        float[] ring_rx = { hips_outer_rx * 0.96f, hips_outer_rx * 1.00f, hips_outer_rx * 1.01f, hips_outer_rx * 1.00f };
-        // Smooth consistent side profile from waistband -> hip (eliminates the side dip right under the shirt hem!)
-        float[] ring_rz = { hips_rz * 0.98f,       hips_rz * 1.01f,       hips_rz * 1.03f,       hips_rz * 1.03f };
+        float[] ring_rx = { hips_outer_rx * 1.00f, hips_outer_rx * 1.01f, hips_outer_rx * 1.01f, hips_outer_rx * 1.00f };
+        // Smooth consistent side profile from waistband -> hip (eliminates shirtless belly poke-through & side dip!)
+        float[] ring_rz = { hips_rz * 1.01f,       hips_rz * 1.02f,       hips_rz * 1.03f,       hips_rz * 1.03f };
         float[] ring_glute = { 0f, 0f, glute * 0.65f, glute * 0.95f };
         float[] ring_pinch = { 0f, 0f, 0f, 0.04f };
         float[] ring_v = { 0.00f, 0.12f, 0.26f, 0.42f };

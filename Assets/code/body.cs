@@ -26,10 +26,7 @@ public class body : MonoBehaviour
     bool has_init_head_rot = false;
     MeshFilter proc_head_mf;
     Mesh proc_head_mesh;
-    Vector3[] orig_head_verts;
-    float head_min_u, head_max_u;
-    Vector3 head_local_up, head_local_right, head_local_fwd;
-    Vector3 head_neck_axis_center;
+    procedural_head.head_landmarks proc_head_lm;
     float lean = 0;
 
     // Combat stance adjustments (driven smoothly by melee_fight / combat_sandbox)
@@ -443,72 +440,44 @@ public class body : MonoBehaviour
             lr.z * lr.z * sx + lu.z * lu.z * sy + lf.z * lf.z * sz);
         head.localScale = Vector3.Scale(init_head_local_scale, mult);
 
-        // Smoothly thicken the built-in FBX neck region (bottom ~26% of head mesh) with muscle
-        // without inflating the skull or causing z-fighting.
+        // Replace static FBX head mesh with a 100% procedural 12-sided low-poly head + upright neck mesh
+        // while keeping the floating face/blink quad and helmet/hair locators aligned cleanly.
         if (proc_head_mf == null)
         {
-            var mf = head.GetComponent<MeshFilter>();
-            if (mf == null) mf = head.GetComponentInChildren<MeshFilter>();
+            MeshFilter mf = head.GetComponent<MeshFilter>();
+            if (mf == null)
+            {
+                foreach (var child_mf in head.GetComponentsInChildren<MeshFilter>())
+                {
+                    if (child_mf.GetComponent<facial_expression>() != null) continue;
+                    if (child_mf.GetComponentInParent<armour_locator>() != null) continue;
+                    mf = child_mf;
+                    break;
+                }
+            }
             if (mf != null && mf.sharedMesh != null)
             {
                 proc_head_mf = mf;
-                proc_head_mesh = Instantiate(mf.sharedMesh);
-                proc_head_mesh.name = mf.sharedMesh.name + "_proc";
-                orig_head_verts = proc_head_mesh.vertices;
-                mf.sharedMesh = proc_head_mesh;
-
-                Transform mt = mf.transform;
-                head_local_up = mt.InverseTransformDirection(character.up).normalized;
-                head_local_right = mt.InverseTransformDirection(character.right).normalized;
-                head_local_fwd = mt.InverseTransformDirection(character.forward).normalized;
-
-                head_min_u = float.MaxValue;
-                head_max_u = float.MinValue;
-                for (int i = 0; i < orig_head_verts.Length; ++i)
-                {
-                    float u = Vector3.Dot(orig_head_verts[i], head_local_up);
-                    if (u < head_min_u) head_min_u = u;
-                    if (u > head_max_u) head_max_u = u;
-                }
-
-                // Find neck centerline from vertices in the lowest 15% of the head mesh
-                float span = Mathf.Max(head_max_u - head_min_u, 1e-4f);
-                Vector3 sum = Vector3.zero;
-                int cnt = 0;
-                for (int i = 0; i < orig_head_verts.Length; ++i)
-                {
-                    float th = (Vector3.Dot(orig_head_verts[i], head_local_up) - head_min_u) / span;
-                    if (th <= 0.16f) { sum += orig_head_verts[i]; cnt++; }
-                }
-                head_neck_axis_center = cnt > 0 ? (sum / cnt) : Vector3.zero;
+                proc_head_lm = procedural_head.capture_landmarks(mf, character);
             }
         }
 
-        if (proc_head_mesh != null && orig_head_verts != null)
+        if (proc_head_mf != null && proc_head_lm.valid)
         {
-            float span = Mathf.Max(head_max_u - head_min_u, 1e-4f);
-            float neck_delta = (t.neck_base_width - 1.0f) + m * t.neck_muscle_extra; // Base neck diameter + muscle scaling
-            var verts = new Vector3[orig_head_verts.Length];
-            for (int i = 0; i < orig_head_verts.Length; ++i)
+            var hp = new procedural_head.head_params
             {
-                Vector3 v = orig_head_verts[i];
-                float th = (Vector3.Dot(v, head_local_up) - head_min_u) / span;
-                if (th < 0.26f && Mathf.Abs(neck_delta) > 1e-4f)
-                {
-                    // Uniform along the straight neck column (<= 0.18), then smoothly fades into the jaw (0.18..0.26)
-                    // so the neck stays upright instead of tilting forward!
-                    float w = th <= 0.18f ? 1f : (1f - Mathf.SmoothStep(0.18f, 0.26f, th));
-                    Vector3 rel = v - head_neck_axis_center;
-                    float rx = Vector3.Dot(rel, head_local_right);
-                    float rz = Vector3.Dot(rel, head_local_fwd);
-                    float rz_mult = neck_delta > 0f ? (rz > 0f ? 0.35f : 0.65f) : 0.70f;
-                    v += (head_local_right * rx + head_local_fwd * (rz * rz_mult)) * (neck_delta * w);
-                }
-                verts[i] = v;
-            }
-            proc_head_mesh.vertices = verts;
-            proc_head_mesh.RecalculateNormals();
-            proc_head_mesh.RecalculateBounds();
+                muscle = raw_muscle,
+                neck_base_width = t.neck_base_width,
+                neck_muscle_extra = t.neck_muscle_extra,
+                jaw_taper = t.head_jaw_taper,
+                chin_proj = t.head_chin_proj,
+                chin_height = t.head_chin_height,
+                brow_curve = t.head_brow_curve,
+                occiput = t.head_occiput,
+                neck_fwd = t.head_neck_fwd
+            };
+            proc_head_mesh = procedural_head.build_or_update_head_mesh(proc_head_lm, hp, proc_head_mesh);
+            proc_head_mf.sharedMesh = proc_head_mesh;
         }
     }
 

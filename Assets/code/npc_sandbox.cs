@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary> NPC Model Sandbox mode: generates multiple NPCs with randomized characteristics
-/// (height, arm/build thickness, skin tone, hairstyles, clothing colors, armor/gear)
-/// and provides full per-NPC live customization plus lineup pose & elbow-flex inspection. </summary>
+/// (height, muscle build, skin tone, hairstyles, clothing colors, armor/gear)
+/// and provides full per-NPC live customization, pose inspection, and Model Tuner. </summary>
 public class npc_sandbox : MonoBehaviour
 {
     public enum NPC_POSE_MODE
@@ -15,10 +15,7 @@ public class npc_sandbox : MonoBehaviour
         ARMS_FORWARD,
         ARMS_UP,
         CROUCH,
-        STRIDE,
-        FISTS_GUARD,
-        SWORD_GUARD,
-        AXE_GUARD
+        STRIDE
     }
 
     class npc_entry
@@ -40,7 +37,6 @@ public class npc_sandbox : MonoBehaviour
         public readonly Dictionary<armour_piece.LOCATION, List<GameObject>> gear_visuals = new Dictionary<armour_piece.LOCATION, List<GameObject>>();
         public Vector3 home_pos;
         public bool post_start_applied;
-        public readonly List<combat_sandbox.smooth_hand_mesh> hands = new List<combat_sandbox.smooth_hand_mesh>();
     }
 
     static readonly Color[] CLOTHING_PALETTE =
@@ -112,18 +108,16 @@ public class npc_sandbox : MonoBehaviour
     readonly List<armour_piece.LOCATION> active_gear_slots = new List<armour_piece.LOCATION>();
     bool resources_loaded = false;
 
-    int target_count = 5;
+    int target_count = 4;
     int selected_npc_index = 0;
     bool include_original_ref = true;
     NPC_POSE_MODE pose_mode = NPC_POSE_MODE.IDLE;
-    bool elbow_flex_test = false;
-    float elbow_flex_timer = 0f;
     float hand_cup = 0.22f;
     bool show_labels = true;
     bool show_arms = true;
-    bool show_shoulder_tuner = false;
-    Vector2 shoulder_tuner_scroll = Vector2.zero;
-    float shoulder_copy_flash = 0f;
+    bool show_model_tuner = false;
+    Vector2 model_tuner_scroll = Vector2.zero;
+    float model_copy_flash = 0f;
 
     // Characteristic randomization toggles
     bool rand_height = true;
@@ -133,15 +127,16 @@ public class npc_sandbox : MonoBehaviour
     bool rand_clothes_color = true;
     bool rand_gear = false;
 
-    // Editor section foldouts inside Selected NPC inspector
-    bool fold_skin = true;
-    bool fold_hair = true;
-    bool fold_clothes = true;
-    bool fold_armor = true;
+    // Editor section foldouts inside Selected NPC inspector (all closed by default)
+    bool fold_skin = false;
+    bool fold_hair = false;
+    bool fold_clothes = false;
+    bool fold_armor = false;
 
     Vector2 panel_scroll;
     GUIStyle label_style;
     GUIStyle label_selected_style;
+    GUIStyle tuner_section_style;
 
     public void init(combat_sandbox owner)
     {
@@ -152,7 +147,7 @@ public class npc_sandbox : MonoBehaviour
 
     public bool is_mouse_over_extra_panel(Vector2 gui_mouse)
     {
-        if (!active || !show_shoulder_tuner) return false;
+        if (!active || !show_model_tuner) return false;
         float w = 315f;
         float h = Mathf.Min(Screen.height - 24f, 640f);
         Rect r = new Rect(Screen.width - w - 12f, 12f, w, h);
@@ -237,7 +232,31 @@ public class npc_sandbox : MonoBehaviour
         spawn_preset_npc("Average",    muscle: 0.50f, top: new Color(0.46f, 0.26f, 0.18f), bot: new Color(0.32f, 0.30f, 0.26f));
         spawn_preset_npc("Max Muscle", muscle: 1.00f, top: new Color(0.22f, 0.28f, 0.42f), bot: new Color(0.28f, 0.26f, 0.24f));
 
+        target_count = 4;
         selected_npc_index = 1; // Select Lean by default
+        layout_lineup();
+        frame_camera_for_lineup();
+    }
+
+    public void spawn_two_ref_lineup()
+    {
+        ensure_resources();
+        clear_npcs();
+        target_count = 2;
+
+        if (include_original_ref)
+        {
+            spawn_original_ref_npc();
+            spawn_preset_npc("Lean", muscle: 0.00f, top: new Color(0.24f, 0.34f, 0.24f), bot: new Color(0.22f, 0.26f, 0.34f));
+            selected_npc_index = 1;
+        }
+        else
+        {
+            spawn_preset_npc("Lean",    muscle: 0.00f, top: new Color(0.24f, 0.34f, 0.24f), bot: new Color(0.22f, 0.26f, 0.34f));
+            spawn_preset_npc("Average", muscle: 0.50f, top: new Color(0.46f, 0.26f, 0.18f), bot: new Color(0.32f, 0.30f, 0.26f));
+            selected_npc_index = 0;
+        }
+
         layout_lineup();
         frame_camera_for_lineup();
     }
@@ -295,8 +314,6 @@ public class npc_sandbox : MonoBehaviour
         for (int i = 0; i < npcs.Count; ++i)
         {
             var e = npcs[i];
-            for (int h = 0; h < e.hands.Count; ++h)
-                if (e.hands[h].mesh != null) Destroy(e.hands[h].mesh);
             if (e.ch != null) Destroy(e.ch.gameObject);
         }
         npcs.Clear();
@@ -307,24 +324,13 @@ public class npc_sandbox : MonoBehaviour
     {
         ensure_resources();
         clear_npcs();
-        if (include_original_ref)
+        bool spawn_orig = include_original_ref && target_count > 1;
+        if (spawn_orig)
             spawn_original_ref_npc();
-        for (int i = 0; i < target_count; ++i)
+        int proc_to_spawn = Mathf.Max(target_count - (spawn_orig ? 1 : 0), 1);
+        for (int i = 0; i < proc_to_spawn; ++i)
             spawn_one_npc(randomize: true);
-        selected_npc_index = include_original_ref && npcs.Count > 1 ? 1 : 0;
-        layout_lineup();
-        frame_camera_for_lineup();
-    }
-
-    void spawn_standard_npc()
-    {
-        ensure_resources();
-        clear_npcs();
-        target_count = 1;
-        if (include_original_ref)
-            spawn_original_ref_npc();
-        spawn_one_npc(randomize: false);
-        selected_npc_index = npcs.Count - 1;
+        selected_npc_index = spawn_orig && npcs.Count > 1 ? 1 : 0;
         layout_lineup();
         frame_camera_for_lineup();
     }
@@ -367,16 +373,6 @@ public class npc_sandbox : MonoBehaviour
         apply_skin_color(entry);
         entry.post_start_applied = true; // Do not attach procedural hands to the original reference
         npcs.Add(entry);
-    }
-
-    void add_random_npc()
-    {
-        ensure_resources();
-        if (npcs.Count >= 16) return;
-        spawn_one_npc(randomize: true);
-        target_count = count_procedural_npcs();
-        selected_npc_index = npcs.Count - 1;
-        layout_lineup();
     }
 
     int count_procedural_npcs()
@@ -448,29 +444,6 @@ public class npc_sandbox : MonoBehaviour
             rebuild_gear_slot_visuals(entry, loc);
 
         npcs.Add(entry);
-    }
-
-    void randomize_single_npc(npc_entry e)
-    {
-        if (e == null || e.ch == null || e.is_original_ref) return;
-        e.npc_name = pick_random_name();
-        if (rand_height) set_npc_height(e, Random.Range(0.84f, 1.16f));
-        if (rand_body_build) set_npc_body_build(e, Random.Range(0.0f, 1.0f));
-        if (rand_skin) { e.skin_col = character_colors.random_skin_color(); apply_skin_color(e); }
-        if (rand_clothes_color)
-        {
-            e.top_col = CLOTHING_PALETTE[Random.Range(0, CLOTHING_PALETTE.Length)];
-            e.bottom_col = CLOTHING_PALETTE[Random.Range(0, CLOTHING_PALETTE.Length)];
-            apply_clothes_colors(e);
-        }
-        if (rand_hair && all_hairstyles.Count > 0)
-        {
-            e.hair_col = character_colors.random_hair_color();
-            e.hair_index = Random.value < 0.88f ? Random.Range(0, all_hairstyles.Count) : -1;
-            rebuild_hair_visuals(e);
-        }
-        if (rand_gear)
-            randomize_npc_gear(e);
     }
 
     void set_npc_height(npc_entry e, float h)
@@ -651,14 +624,22 @@ public class npc_sandbox : MonoBehaviour
         }
     }
 
+    int grid_cols_for_count(int n)
+    {
+        if (n <= 2) return Mathf.Max(n, 1);
+        if (n <= 4) return 2; // 2x2
+        if (n <= 6) return 3; // 3x2
+        return 4;             // 4x3 for 12 models
+    }
+
     void layout_lineup()
     {
         int n = npcs.Count;
         if (n == 0) return;
 
-        int max_per_row = 6;
-        float spacing_x = 1.15f;
-        float spacing_z = 1.35f;
+        int max_per_row = grid_cols_for_count(n);
+        float spacing_x = 2.15f; // Wide enough that T-Pose arms never overlap
+        float spacing_z = 2.05f;
         int rows = Mathf.CeilToInt(n / (float)max_per_row);
 
         for (int i = 0; i < n; ++i)
@@ -683,17 +664,11 @@ public class npc_sandbox : MonoBehaviour
     public void frame_camera_for_lineup()
     {
         if (host == null) return;
-        int cols = Mathf.Min(Mathf.Max(npcs.Count, 1), 6);
-        float dist = Mathf.Clamp(2.2f + cols * 0.85f, 2.8f, 9.5f);
-        host.set_camera_view(yaw: 0f, pitch: 14f, distance: dist, pan: Vector3.zero);
-    }
-
-    void focus_camera_on_selected()
-    {
-        if (host == null || npcs.Count == 0) return;
-        selected_npc_index = Mathf.Clamp(selected_npc_index, 0, npcs.Count - 1);
-        var e = npcs[selected_npc_index];
-        host.set_camera_view(yaw: 0f, pitch: 12f, distance: 2.5f, pan: e.home_pos);
+        int n = Mathf.Max(npcs.Count, 1);
+        int cols = grid_cols_for_count(n);
+        int rows = Mathf.CeilToInt(n / (float)cols);
+        float dist = Mathf.Clamp(2.8f + cols * 1.15f + (rows - 1) * 1.35f, 3.2f, 13.5f);
+        host.set_camera_view(yaw: 0f, pitch: rows > 1 ? 18f : 14f, distance: dist, pan: Vector3.zero);
     }
 
     void finalize_npc_post_start(npc_entry e)
@@ -707,21 +682,21 @@ public class npc_sandbox : MonoBehaviour
 
         e.post_start_applied = true;
 
-        // Re-apply skin & clothes colors so freshly built procedural arms/legs/shorts match identically
+        // Re-apply skin & clothes colors so freshly built procedural arms/hands/legs/shorts match identically
         apply_skin_color(e);
         apply_clothes_colors(e);
+    }
 
-        // Attach smooth procedural hands scaled to this NPC's height and tinted with their exact skin tone
-        Material base_skin = Resources.Load<Material>("materials/standard_shader/skin");
-        combat_sandbox.attach_smooth_hands_to(e.ch, base_skin, e.skin_col, e.height_scale, e.hands);
+    static void set_character_hand_grip(character c, float right_grip, float left_grip)
+    {
+        if (c == null) return;
+        foreach (var a in c.GetComponentsInChildren<arm>())
+            a.set_hand_grip(a.is_right_arm ? right_grip : left_grip);
     }
 
     void Update()
     {
         if (!active) return;
-
-        if (elbow_flex_test)
-            elbow_flex_timer += Time.unscaledDeltaTime * 1.4f;
 
         for (int i = 0; i < npcs.Count; ++i)
         {
@@ -735,16 +710,7 @@ public class npc_sandbox : MonoBehaviour
             }
 
             e.ch.transform.position = e.home_pos;
-
-            if (elbow_flex_test)
-            {
-                apply_elbow_flex_preview(e.ch, elbow_flex_timer + i * 0.35f);
-                combat_sandbox.update_smooth_hands_list(e.hands, hand_cup, hand_cup);
-            }
-            else
-            {
-                apply_pose_to_npc(e);
-            }
+            apply_pose_to_npc(e);
         }
     }
 
@@ -757,86 +723,38 @@ public class npc_sandbox : MonoBehaviour
                 melee_fight.set_combat_posture(c, false, melee_fight.COMBAT_STANCE.FISTS);
                 foreach (var a in c.GetComponentsInChildren<arm>())
                     a.return_to_rest();
-                combat_sandbox.update_smooth_hands_list(e.hands, hand_cup, hand_cup);
+                set_character_hand_grip(c, hand_cup, hand_cup);
                 break;
 
             case NPC_POSE_MODE.T_POSE:
                 host.apply_model_pose(c, combat_sandbox.MODEL_POSE.T_POSE);
-                combat_sandbox.update_smooth_hands_list(e.hands, hand_cup, hand_cup);
+                set_character_hand_grip(c, hand_cup, hand_cup);
                 break;
 
             case NPC_POSE_MODE.A_POSE:
                 host.apply_model_pose(c, combat_sandbox.MODEL_POSE.A_POSE);
-                combat_sandbox.update_smooth_hands_list(e.hands, hand_cup, hand_cup);
+                set_character_hand_grip(c, hand_cup, hand_cup);
                 break;
 
             case NPC_POSE_MODE.ARMS_FORWARD:
                 host.apply_model_pose(c, combat_sandbox.MODEL_POSE.ARMS_FORWARD);
-                combat_sandbox.update_smooth_hands_list(e.hands, hand_cup, hand_cup);
+                set_character_hand_grip(c, hand_cup, hand_cup);
                 break;
 
             case NPC_POSE_MODE.ARMS_UP:
                 host.apply_model_pose(c, combat_sandbox.MODEL_POSE.ARMS_UP);
-                combat_sandbox.update_smooth_hands_list(e.hands, hand_cup, hand_cup);
+                set_character_hand_grip(c, hand_cup, hand_cup);
                 break;
 
             case NPC_POSE_MODE.CROUCH:
                 host.apply_model_pose(c, combat_sandbox.MODEL_POSE.CROUCH);
-                combat_sandbox.update_smooth_hands_list(e.hands, hand_cup, hand_cup);
+                set_character_hand_grip(c, hand_cup, hand_cup);
                 break;
 
             case NPC_POSE_MODE.STRIDE:
                 host.apply_model_pose(c, combat_sandbox.MODEL_POSE.STRIDE);
-                combat_sandbox.update_smooth_hands_list(e.hands, hand_cup, hand_cup);
+                set_character_hand_grip(c, hand_cup, hand_cup);
                 break;
-
-            case NPC_POSE_MODE.FISTS_GUARD:
-            {
-                melee_fight.play_guard_stance(c, melee_fight.COMBAT_STANCE.FISTS);
-                var sp = combat_anim_clip.get_stance_pose(melee_fight.COMBAT_STANCE.FISTS);
-                combat_sandbox.update_smooth_hands_list(e.hands, sp.right_grip, sp.left_grip);
-                break;
-            }
-            case NPC_POSE_MODE.SWORD_GUARD:
-            {
-                melee_fight.play_guard_stance(c, melee_fight.COMBAT_STANCE.SWORD);
-                var sp = combat_anim_clip.get_stance_pose(melee_fight.COMBAT_STANCE.SWORD);
-                combat_sandbox.update_smooth_hands_list(e.hands, sp.right_grip, sp.left_grip);
-                break;
-            }
-            case NPC_POSE_MODE.AXE_GUARD:
-            {
-                melee_fight.play_guard_stance(c, melee_fight.COMBAT_STANCE.AXE);
-                var sp = combat_anim_clip.get_stance_pose(melee_fight.COMBAT_STANCE.AXE);
-                combat_sandbox.update_smooth_hands_list(e.hands, sp.right_grip, sp.left_grip);
-                break;
-            }
-        }
-    }
-
-    static void apply_elbow_flex_preview(character c, float t)
-    {
-        melee_fight.set_combat_posture(c, false, melee_fight.COMBAT_STANCE.FISTS);
-        Vector3 fw = c.transform.forward;
-        fw.y = 0f;
-        if (fw.sqrMagnitude < 1e-4f) fw = Vector3.back;
-        fw.Normalize();
-        Vector3 right = Vector3.Cross(Vector3.up, fw).normalized;
-
-        float wave = 0.5f - 0.5f * Mathf.Cos(t);
-        foreach (var a in c.GetComponentsInChildren<arm>())
-        {
-            if (a.shoulder == null) continue;
-            bool is_right = Vector3.Dot(a.transform.position - c.transform.position, right) > 0f;
-            float side = is_right ? 1f : -1f;
-            float L = a.total_length;
-
-            Vector3 straight_dir = (fw * 0.72f - Vector3.up * 0.62f + right * (side * 0.25f)).normalized * (L * 0.96f);
-            Vector3 curled_dir = (fw * 0.30f + Vector3.up * 0.14f + right * (side * 0.08f)) * L;
-            Vector3 target = a.shoulder.position + Vector3.Lerp(straight_dir, curled_dir, wave);
-
-            a.update_to_grab(a.nearest_in_reach(target), 0f);
-            a.set_wrist_rotation(Quaternion.identity);
         }
     }
 
@@ -872,34 +790,34 @@ public class npc_sandbox : MonoBehaviour
         GUILayout.BeginArea(new Rect(panel_rect.x + 8, panel_rect.y + 24, panel_rect.width - 16, panel_rect.height - 32));
         panel_scroll = GUILayout.BeginScrollView(panel_scroll);
 
-        // Mode switcher bar right at the top
+        // Mode switcher bar right at the top, followed by Model Tuner button
         host.draw_mode_switcher_bar();
+        if (GUILayout.Button(show_model_tuner ? "Model Tuner: ON" : "Model Tuner: OFF", GUILayout.Height(24)))
+            show_model_tuner = !show_model_tuner;
         GUILayout.Space(6);
 
         // 1. Lineup Generation Controls
-        GUILayout.Label("Generate Procedural NPCs (" + count_procedural_npcs() + (include_original_ref ? " + 1 Original Ref" : "") + "):");
+        GUILayout.Label("Generate NPCs (" + npcs.Count + " total" + (include_original_ref && npcs.Count > 1 ? ", incl. Original" : "") + "):");
         GUILayout.BeginHorizontal();
-        int[] presets = { 1, 3, 5, 8, 12 };
+        int[] presets = { 1, 2, 4, 12 };
         foreach (int p in presets)
         {
-            string lbl = (target_count == p && count_procedural_npcs() == p) ? ("[" + p + "]") : p.ToString();
+            string lbl = (target_count == p && npcs.Count == p) ? ("[" + p + "]") : p.ToString();
             if (GUILayout.Button(lbl, GUILayout.Height(24)))
             {
                 target_count = p;
-                regenerate_all();
+                if (p == 2) spawn_two_ref_lineup();
+                else if (p == 4) spawn_build_comparison_lineup();
+                else regenerate_all();
             }
         }
         GUILayout.EndHorizontal();
 
         GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Build Refs (5)", GUILayout.Height(26)))
+        if (GUILayout.Button("Refs", GUILayout.Height(26)))
             spawn_build_comparison_lineup();
-        if (GUILayout.Button("Randomize All", GUILayout.Height(26)))
+        if (GUILayout.Button("All Random", GUILayout.Height(26)))
             regenerate_all();
-        if (GUILayout.Button("+1 Random", GUILayout.Height(26)))
-            add_random_npc();
-        if (GUILayout.Button("1 Standard", GUILayout.Height(26)))
-            spawn_standard_npc();
         GUILayout.EndHorizontal();
 
         if (GUILayout.Button(include_original_ref ? "Original FBX Comparison: ON" : "Original FBX Comparison: OFF", GUILayout.Height(22)))
@@ -922,7 +840,7 @@ public class npc_sandbox : MonoBehaviour
 
         GUILayout.Space(6);
 
-        // 3. Global Pose & Joint Inspection
+        // 3. Global Pose Inspection
         GUILayout.Label("Inspect Pose (All NPCs):");
         GUILayout.BeginHorizontal();
         draw_pose_btn("Idle", NPC_POSE_MODE.IDLE);
@@ -934,13 +852,6 @@ public class npc_sandbox : MonoBehaviour
         draw_pose_btn("Arms Up", NPC_POSE_MODE.ARMS_UP);
         draw_pose_btn("Crouch", NPC_POSE_MODE.CROUCH);
         draw_pose_btn("Stride", NPC_POSE_MODE.STRIDE);
-        GUILayout.EndHorizontal();
-        GUILayout.BeginHorizontal();
-        draw_pose_btn("Fists", NPC_POSE_MODE.FISTS_GUARD);
-        draw_pose_btn("Sword", NPC_POSE_MODE.SWORD_GUARD);
-        draw_pose_btn("Axe", NPC_POSE_MODE.AXE_GUARD);
-        if (GUILayout.Button(elbow_flex_test ? "[Flex]" : "Flex", GUILayout.Height(24)))
-            elbow_flex_test = !elbow_flex_test;
         GUILayout.EndHorizontal();
 
         GUILayout.BeginHorizontal();
@@ -971,36 +882,49 @@ public class npc_sandbox : MonoBehaviour
         }
         GUILayout.EndHorizontal();
 
+        bool any_shirt = false, any_pants = false;
+        foreach (var n in npcs)
+        {
+            if (n.is_original_ref) continue;
+            if (n.show_shirt) any_shirt = true;
+            if (n.show_pants) any_pants = true;
+        }
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button(any_shirt ? "Shirt Overlay: ON" : "Shirt Overlay: OFF", GUILayout.Height(22)))
+        {
+            bool next = !any_shirt;
+            foreach (var n in npcs)
+            {
+                if (n.is_original_ref || n.ch == null) continue;
+                n.show_shirt = next;
+                n.ch.GetComponentInChildren<body>()?.set_clothes_visible(n.show_shirt, n.show_pants);
+            }
+        }
+        if (GUILayout.Button(any_pants ? "Shorts Overlay: ON" : "Shorts Overlay: OFF", GUILayout.Height(22)))
+        {
+            bool next = !any_pants;
+            foreach (var n in npcs)
+            {
+                if (n.is_original_ref || n.ch == null) continue;
+                n.show_pants = next;
+                n.ch.GetComponentInChildren<body>()?.set_clothes_visible(n.show_shirt, n.show_pants);
+            }
+        }
+        GUILayout.EndHorizontal();
+
         GUILayout.BeginHorizontal();
         if (GUILayout.Button(show_labels ? "Labels: ON" : "Labels: OFF", GUILayout.Height(22)))
             show_labels = !show_labels;
-        if (GUILayout.Button(show_shoulder_tuner ? "Shoulder Tuner: ON" : "Shoulder Tuner: OFF", GUILayout.Height(22)))
-            show_shoulder_tuner = !show_shoulder_tuner;
         if (GUILayout.Button("Frame All", GUILayout.Height(22)))
             frame_camera_for_lineup();
         GUILayout.EndHorizontal();
 
-        // 4. Per-NPC Selector & Live Appearance Editor
+        // 4. Selected NPC Live Appearance Editor (select by clicking overhead label)
         if (npcs.Count > 0)
         {
             selected_npc_index = Mathf.Clamp(selected_npc_index, 0, npcs.Count - 1);
             GUILayout.Space(8);
-            GUILayout.Label("Edit Individual NPC (or click label above head):");
-
-            int per_row = 4;
-            for (int row_start = 0; row_start < npcs.Count; row_start += per_row)
-            {
-                GUILayout.BeginHorizontal();
-                for (int i = row_start; i < Mathf.Min(row_start + per_row, npcs.Count); ++i)
-                {
-                    bool sel = (i == selected_npc_index);
-                    string btxt = (sel ? "[" : "") + "#" + (i + 1) + " " + npcs[i].npc_name + (sel ? "]" : "");
-                    if (GUILayout.Button(btxt, GUILayout.Height(22)))
-                        selected_npc_index = i;
-                }
-                GUILayout.EndHorizontal();
-            }
-
+            GUILayout.Label("Selected: " + npcs[selected_npc_index].npc_name + " (click overhead label to switch)");
             draw_selected_npc_editor(npcs[selected_npc_index]);
         }
 
@@ -1010,8 +934,8 @@ public class npc_sandbox : MonoBehaviour
         if (show_labels)
             draw_npc_labels();
 
-        if (show_shoulder_tuner)
-            draw_shoulder_tuner_window();
+        if (show_model_tuner)
+            draw_model_tuner_window();
     }
 
     void apply_arms_visibility()
@@ -1054,14 +978,31 @@ public class npc_sandbox : MonoBehaviour
         return Mathf.Abs(val - before) > 1e-4f;
     }
 
-    void draw_shoulder_tuner_window()
+    void draw_tuner_section_header(string title)
+    {
+        if (tuner_section_style == null)
+        {
+            tuner_section_style = new GUIStyle(GUI.skin.box)
+            {
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleLeft,
+                padding = new RectOffset(8, 8, 4, 4)
+            };
+            tuner_section_style.normal.textColor = new Color(1f, 0.94f, 0.68f);
+        }
+        GUILayout.Space(10);
+        GUILayout.Box(title, tuner_section_style, GUILayout.ExpandWidth(true));
+        GUILayout.Space(3);
+    }
+
+    void draw_model_tuner_window()
     {
         float w = 315f;
         float h = Mathf.Min(Screen.height - 24f, 640f);
         Rect r = new Rect(Screen.width - w - 12f, 12f, w, h);
-        GUI.Box(r, "Shoulder Tuner (Temp)");
+        GUI.Box(r, "Model Tuner");
         GUILayout.BeginArea(new Rect(r.x + 8f, r.y + 24f, r.width - 16f, r.height - 32f));
-        shoulder_tuner_scroll = GUILayout.BeginScrollView(shoulder_tuner_scroll);
+        model_tuner_scroll = GUILayout.BeginScrollView(model_tuner_scroll);
 
         var t = procedural_body.tuning;
         var d = procedural_body.shoulder_tuning.defaults;
@@ -1084,20 +1025,17 @@ public class npc_sandbox : MonoBehaviour
             GUILayout.Label("Yel=Neck | Cyn=Trap | Grn=Torso | Blu=Pelvis");
             GUILayout.Label("Red=Trapezoid | Org=Arm Deltoid");
         }
-        GUILayout.Space(4);
 
-        GUILayout.Label("1. Arm Socket:");
+        draw_tuner_section_header("1. Arm Socket");
         changed |= draw_tuner_slider("Socket Out", ref t.socket_out, -0.06f, 0.04f, d.socket_out, "0.000");
         changed |= draw_tuner_slider("Arm In/Out", ref t.arm_in_out, -0.06f, 0.06f, d.arm_in_out, "0.000");
         changed |= draw_tuner_slider("Socket Up",  ref t.socket_up,  -0.05f, 0.03f, d.socket_up,  "0.000");
 
-        GUILayout.Space(6);
-        GUILayout.Label("2. Trapezius (Cyan):");
+        draw_tuner_section_header("2. Trapezius");
         changed |= draw_tuner_slider("Trap Width",   ref t.trap_rx_mult, 0.40f, 1.40f, d.trap_rx_mult);
         changed |= draw_tuner_slider("Trap Side Y",  ref t.trap_side_y,  0.00f, 1.00f, d.trap_side_y);
 
-        GUILayout.Space(6);
-        GUILayout.Label("3. Shoulder Trapezoid (Red) & Deltoid (Org):");
+        draw_tuner_section_header("3. Shoulders & Deltoid");
         changed |= draw_tuner_slider("Red Width",    ref t.r0_mult,       0.50f, 2.40f, d.r0_mult);
         changed |= draw_tuner_slider("Red Top Lift", ref t.deltoid_lift, -1.50f, 2.50f, d.deltoid_lift);
         changed |= draw_tuner_slider("Armpit Drop",  ref t.armpit_drop,   0.40f, 3.00f, d.armpit_drop);
@@ -1105,8 +1043,7 @@ public class npc_sandbox : MonoBehaviour
         changed |= draw_tuner_slider("Lower Red",    ref t.lower_red_drop,-1.50f, 2.50f, d.lower_red_drop);
         changed |= draw_tuner_slider("Org Rad",      ref t.r1_mult,       0.50f, 2.00f, d.r1_mult);
 
-        GUILayout.Space(6);
-        GUILayout.Label("4. Waist & Shirt Overlay:");
+        draw_tuner_section_header("4. Waist & Shirt Overlay");
         changed |= draw_tuner_slider("Waist Width",  ref t.waist_rx_mult,   0.70f, 1.30f, d.waist_rx_mult);
         changed |= draw_tuner_slider("Waist Depth",  ref t.waist_rz_mult,   0.70f, 1.30f, d.waist_rz_mult);
         changed |= draw_tuner_slider("Shirt Sh W",   ref t.shirt_sh_rx_add, 0.10f, 1.40f, d.shirt_sh_rx_add);
@@ -1119,8 +1056,14 @@ public class npc_sandbox : MonoBehaviour
         changed |= draw_tuner_slider("Shirt MidCut", ref t.shirt_mid_cut,   0.45f, 1.15f, d.shirt_mid_cut);
         changed |= draw_tuner_slider("Shirt LowCut", ref t.shirt_low_cut,   0.00f, 1.00f, d.shirt_low_cut);
 
-        GUILayout.Space(6);
-        GUILayout.Label("5. Neck & Head:");
+        draw_tuner_section_header("5. Shorts Overlay");
+        changed |= draw_tuner_slider("Shorts WaistW", ref t.shorts_waist_w,        0.95f, 1.35f, d.shorts_waist_w);
+        changed |= draw_tuner_slider("Shorts WaistD", ref t.shorts_waist_d,        0.95f, 1.40f, d.shorts_waist_d);
+        changed |= draw_tuner_slider("Shorts WaistDM",ref t.shorts_waist_d_muscle, 0.00f, 0.45f, d.shorts_waist_d_muscle);
+        changed |= draw_tuner_slider("Shorts Leg R",  ref t.shorts_leg_r,          0.95f, 1.35f, d.shorts_leg_r);
+        changed |= draw_tuner_slider("Shorts WaistY", ref t.shorts_waist_y,       -0.06f, 0.08f, d.shorts_waist_y, "0.000");
+
+        draw_tuner_section_header("6. Neck & Head");
         changed |= draw_tuner_slider("Head Drop",    ref t.head_drop,         -0.06f, 0.04f, d.head_drop, "0.000");
         changed |= draw_tuner_slider("Head Width",   ref t.head_width,         0.80f, 1.30f, d.head_width);
         changed |= draw_tuner_slider("Head Height",  ref t.head_height,        0.80f, 1.30f, d.head_height);
@@ -1129,19 +1072,25 @@ public class npc_sandbox : MonoBehaviour
         changed |= draw_tuner_slider("Collar Y",     ref t.collar_y_off,      -0.04f, 0.18f, d.collar_y_off, "0.000");
         changed |= draw_tuner_slider("Neck Width",   ref t.neck_base_width,    0.60f, 1.60f, d.neck_base_width);
         changed |= draw_tuner_slider("Neck Muscle",  ref t.neck_muscle_extra,  0.00f, 0.60f, d.neck_muscle_extra);
+        changed |= draw_tuner_slider("Jaw Taper",    ref t.head_jaw_taper,     0.55f, 1.15f, d.head_jaw_taper);
+        changed |= draw_tuner_slider("Chin Shape",   ref t.head_chin_proj,     0.70f, 1.20f, d.head_chin_proj);
+        changed |= draw_tuner_slider("Chin Height",  ref t.head_chin_height,   0.20f, 0.34f, d.head_chin_height);
+        changed |= draw_tuner_slider("Brow Curve",   ref t.head_brow_curve,    0.85f, 1.20f, d.head_brow_curve);
+        changed |= draw_tuner_slider("Occiput Back", ref t.head_occiput,       0.75f, 1.25f, d.head_occiput);
+        changed |= draw_tuner_slider("Neck Fwd/Bk",  ref t.head_neck_fwd,     -0.20f, 0.20f, d.head_neck_fwd);
 
-        GUILayout.Space(8);
+        GUILayout.Space(10);
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("Reset All", GUILayout.Height(26)))
         {
             t = d;
             changed = true;
         }
-        string copy_lbl = (Time.realtimeSinceStartup - shoulder_copy_flash < 1.5f) ? "Copied!" : "Copy Settings";
+        string copy_lbl = (Time.realtimeSinceStartup - model_copy_flash < 1.5f) ? "Copied!" : "Copy Settings";
         if (GUILayout.Button(copy_lbl, GUILayout.Height(26)))
         {
             GUIUtility.systemCopyBuffer = t.format_copy();
-            shoulder_copy_flash = Time.realtimeSinceStartup;
+            model_copy_flash = Time.realtimeSinceStartup;
         }
         GUILayout.EndHorizontal();
 
@@ -1159,33 +1108,11 @@ public class npc_sandbox : MonoBehaviour
     {
         if (e == null) return;
 
-        GUILayout.Space(4);
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Focus Cam on " + e.npc_name, GUILayout.Height(24)))
-            focus_camera_on_selected();
-        if (!e.is_original_ref && GUILayout.Button("Randomize " + e.npc_name, GUILayout.Height(24)))
-            randomize_single_npc(e);
-        GUILayout.EndHorizontal();
-
         if (e.is_original_ref)
         {
             GUILayout.Label("Reference Model: Original static human_new.fbx (unmodified)");
             return;
         }
-
-        // Single-creation Clothing Overlay toggles (Nude Base Body vs Shirt / Shorts overlays)
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button(e.show_shirt ? "Shirt Overlay: ON" : "Shirt Overlay: OFF", GUILayout.Height(22)))
-        {
-            e.show_shirt = !e.show_shirt;
-            e.ch?.GetComponentInChildren<body>()?.set_clothes_visible(e.show_shirt, e.show_pants);
-        }
-        if (GUILayout.Button(e.show_pants ? "Shorts Overlay: ON" : "Shorts Overlay: OFF", GUILayout.Height(22)))
-        {
-            e.show_pants = !e.show_pants;
-            e.ch?.GetComponentInChildren<body>()?.set_clothes_visible(e.show_shirt, e.show_pants);
-        }
-        GUILayout.EndHorizontal();
 
         // Height & Muscle sliders (Muscle scales torso, welded shorts, shoulders, arms, and legs together!)
         GUILayout.BeginHorizontal();
@@ -1365,12 +1292,9 @@ public class npc_sandbox : MonoBehaviour
 
     void draw_pose_btn(string label, NPC_POSE_MODE mode)
     {
-        bool selected = !elbow_flex_test && pose_mode == mode;
+        bool selected = pose_mode == mode;
         if (GUILayout.Button(selected ? ("[" + label + "]") : label, GUILayout.Height(22)))
-        {
-            elbow_flex_test = false;
             pose_mode = mode;
-        }
     }
 
     void draw_npc_labels()

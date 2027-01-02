@@ -483,13 +483,13 @@ public static class procedural_limb
     {
         const int SIDES = 6;
         float sole_y = sole_local.y;
-        float foot_h = Mathf.Max(ankle_local.y - sole_y, ankle_r * 0.85f);
+        float foot_h = Mathf.Max(ankle_local.y - sole_y, ankle_r * 1.15f);
 
-        // 5 longitudinal slices along +Z (rounded back heel -> ankle -> ball -> toes -> tip)
-        float[] z_offs   = { -0.82f * ankle_r, -0.10f * ankle_r, 1.15f * ankle_r, 2.10f * ankle_r, 2.62f * ankle_r };
-        float[] half_w   = {  0.52f * ankle_r,  0.72f * ankle_r, 0.80f * ankle_r, 0.72f * ankle_r, 0.42f * ankle_r };
-        float[] top_h    = {  0.68f * foot_h,   1.08f * foot_h,  0.76f * foot_h,  0.56f * foot_h,  0.34f * foot_h  };
-        float[] bot_lift = {  0.14f * foot_h,   0.00f,           0.00f,           0.02f * foot_h,  0.08f * foot_h  };
+        // 5 longitudinal slices along +Z (grounded heel -> ankle bridge -> full instep -> sturdy toe box -> tip)
+        float[] z_offs   = { -0.66f * ankle_r, -0.05f * ankle_r, 0.85f * ankle_r, 1.85f * ankle_r, 2.30f * ankle_r };
+        float[] half_w   = {  0.64f * ankle_r,  0.76f * ankle_r, 0.80f * ankle_r, 0.74f * ankle_r, 0.48f * ankle_r };
+        float[] top_h    = {  1.06f * foot_h,   1.22f * foot_h,  0.90f * foot_h,  0.68f * foot_h,  0.46f * foot_h  };
+        float[] bot_lift = {  0.00f,            0.00f,           0.00f,           0.00f,           0.02f * foot_h  };
 
         var verts = new List<Vector3>(leg_mesh.vertices);
         var uvs = new List<Vector2>(leg_mesh.uv);
@@ -517,11 +517,11 @@ public static class procedural_limb
                 float ca = Mathf.Cos(ang);
                 float sa = Mathf.Sin(ang);
 
-                // Flat-bottomed D-profile (rounded top arch, softly flattened sole resting cleanly on ground)
-                float lx = Mathf.Sign(ca) * Mathf.Pow(Mathf.Abs(ca), 0.85f) * rx;
+                // Sturdy grounded D-profile (fuller vertical side walls, rounded instep arch, flat sole)
+                float lx = Mathf.Sign(ca) * Mathf.Pow(Mathf.Abs(ca), 0.68f) * rx;
                 float ly = sa >= 0f
-                    ? (y_mid + Mathf.Pow(sa, 0.90f) * ry)
-                    : (y_mid - Mathf.Pow(-sa, 0.55f) * ry);
+                    ? (y_mid + Mathf.Pow(sa, 0.82f) * ry)
+                    : (y_mid - Mathf.Pow(-sa, 0.42f) * ry);
 
                 verts.Add(new Vector3(ankle_local.x + lx, ly, z));
                 uvs.Add(new Vector2(uc, vc));
@@ -529,14 +529,14 @@ public static class procedural_limb
             }
         }
 
-        // Back heel cap & front toe cap
+        // Back heel cap (tucked cleanly under ankle) & sturdy front toe cap
         int back_cap = verts.Count;
-        verts.Add(new Vector3(ankle_local.x, sole_y + foot_h * 0.42f, ankle_local.z - 0.96f * ankle_r));
+        verts.Add(new Vector3(ankle_local.x, sole_y + foot_h * 0.50f, ankle_local.z - 0.72f * ankle_r));
         uvs.Add(new Vector2(0.5f, 0f));
         weights.Add(bw);
 
         int front_cap = verts.Count;
-        verts.Add(new Vector3(ankle_local.x, sole_y + foot_h * 0.24f, ankle_local.z + 2.78f * ankle_r));
+        verts.Add(new Vector3(ankle_local.x, sole_y + foot_h * 0.22f, ankle_local.z + 2.44f * ankle_r));
         uvs.Add(new Vector2(0.5f, 1f));
         weights.Add(bw);
 
@@ -591,5 +591,251 @@ public static class procedural_limb
             bone1 = bone1,
             w1 = w1
         };
+    }
+
+    //####################################//
+    // Procedural Articulated Smooth Hand //
+    //####################################//
+
+    public class smooth_hand_mesh
+    {
+        public Mesh mesh;
+        public Vector3[] work_verts;
+        public float palm_sign;
+        public bool is_right;
+        public float last_grip = -999f;
+    }
+
+    // Main hand ring cross-sections: (half_thickness_x, half_width_z, superellipse_exp)
+    static readonly float[] HAND_RING_RX  = { 0.017f, 0.018f, 0.016f, 0.014f, 0.012f, 0.010f, 0.005f };
+    static readonly float[] HAND_RING_RZ  = { 0.020f, 0.024f, 0.031f, 0.032f, 0.030f, 0.024f, 0.014f };
+    static readonly float[] HAND_RING_EXP = { 1.00f,  0.92f,  0.78f,  0.74f,  0.74f,  0.80f,  0.92f  };
+    static readonly float[] HAND_SEG_LEN  = { 0.020f, 0.026f, 0.026f, 0.028f, 0.024f, 0.014f }; // r0->r1 .. r5->r6
+    // Target cumulative bend angles (deg) at grip=1.0: negative = palm bows outward (-palm_sign*X),
+    // positive = fingers curl around bottom & up front of the X=0 cup hole in line with the forearm
+    static readonly float[] HAND_SEG_ANG1 = { 0f, -36f, -24f, 44f, 118f, 168f };
+
+    // 2-segment thumb ring cross-sections & segment lengths
+    static readonly float[] THUMB_RING_RX = { 0.012f, 0.011f, 0.010f, 0.008f, 0.005f };
+    static readonly float[] THUMB_RING_RZ = { 0.014f, 0.013f, 0.011f, 0.009f, 0.006f };
+    static readonly float[] THUMB_SEG_LEN = { 0.018f, 0.018f, 0.015f, 0.009f }; // T0->T1 .. T3->T4
+
+    /// <summary> Builds ONE continuous smooth low-poly lofted hand mesh (wrist -> palm -> fingers -> rounded tip
+    /// + 2-segment articulated thumb) with a kinematic spine so cupping bows the palm slightly outward,
+    /// keeps the cup hole centered in line with the forearm, and bends the thumb oppositely parallel to the index side. </summary>
+    public static smooth_hand_mesh build_smooth_hand_mesh(float palm_sign, bool is_right, float initial_grip = 0.22f)
+    {
+        const int SIDES = 8;
+        const int MAIN_RINGS = 7;
+        const int THUMB_RINGS = 5;
+        // Main: 7*8 + wrist_cap + tip = 58 verts; Thumb: 5*8 + base_cap + tip = 42 verts -> 100 verts total
+        int total_verts = MAIN_RINGS * SIDES + 2 + THUMB_RINGS * SIDES + 2;
+        var tris = new List<int>(440);
+
+        void stitch_rings(int r0, int r1)
+        {
+            for (int k = 0; k < SIDES; ++k)
+            {
+                int kn = (k + 1) % SIDES;
+                int v00 = r0 + k;
+                int v01 = r0 + kn;
+                int v10 = r1 + k;
+                int v11 = r1 + kn;
+                tris.Add(v00); tris.Add(v01); tris.Add(v11);
+                tris.Add(v00); tris.Add(v11); tris.Add(v10);
+            }
+        }
+
+        // Main hand triangles
+        int r_base = 0;
+        for (int r = 0; r < MAIN_RINGS - 1; ++r)
+            stitch_rings(r_base + r * SIDES, r_base + (r + 1) * SIDES);
+
+        int wrist_cap_idx = MAIN_RINGS * SIDES;
+        for (int k = 0; k < SIDES; ++k)
+        {
+            int kn = (k + 1) % SIDES;
+            tris.Add(r_base + kn); tris.Add(r_base + k); tris.Add(wrist_cap_idx);
+        }
+
+        int tip_idx = wrist_cap_idx + 1;
+        int last_ring = (MAIN_RINGS - 1) * SIDES;
+        for (int k = 0; k < SIDES; ++k)
+        {
+            int kn = (k + 1) % SIDES;
+            tris.Add(last_ring + k); tris.Add(last_ring + kn); tris.Add(tip_idx);
+        }
+
+        // 2-segment thumb triangles
+        int thumb_start = tip_idx + 1;
+        for (int r = 0; r < THUMB_RINGS - 1; ++r)
+            stitch_rings(thumb_start + r * SIDES, thumb_start + (r + 1) * SIDES);
+
+        int t_base_cap_idx = thumb_start + THUMB_RINGS * SIDES;
+        for (int k = 0; k < SIDES; ++k)
+        {
+            int kn = (k + 1) % SIDES;
+            tris.Add(thumb_start + kn); tris.Add(thumb_start + k); tris.Add(t_base_cap_idx);
+        }
+
+        int t_tip_idx = t_base_cap_idx + 1;
+        int t_last = thumb_start + (THUMB_RINGS - 1) * SIDES;
+        for (int k = 0; k < SIDES; ++k)
+        {
+            int kn = (k + 1) % SIDES;
+            tris.Add(t_last + k); tris.Add(t_last + kn); tris.Add(t_tip_idx);
+        }
+
+        float g0 = Mathf.Clamp01(initial_grip);
+        var sh = new smooth_hand_mesh
+        {
+            mesh = new Mesh { name = "smooth_lowpoly_hand" },
+            work_verts = new Vector3[total_verts],
+            palm_sign = palm_sign,
+            is_right = is_right
+        };
+        sh.mesh.MarkDynamic();
+        write_hand_verts_for_grip(sh, g0);
+        sh.mesh.SetVertices(sh.work_verts);
+        sh.mesh.SetTriangles(tris, 0);
+        sh.mesh.RecalculateNormals();
+        sh.mesh.RecalculateBounds();
+        sh.last_grip = g0;
+        return sh;
+    }
+
+    static void write_hand_verts_for_grip(smooth_hand_mesh sh, float g)
+    {
+        const int SIDES = 8;
+        const int MAIN_RINGS = 7;
+        const int THUMB_RINGS = 5;
+        float s = sh.palm_sign;
+        Vector3[] verts = sh.work_verts;
+
+        // --- 1. Main hand kinematic spine (constant segment lengths at every grip 0..1) ---
+        Vector3[] m_pos = new Vector3[MAIN_RINGS];
+        float[] m_ang = new float[MAIN_RINGS];
+        m_pos[0] = new Vector3(0f, +0.024f, 0f);
+        m_ang[0] = 0f;
+
+        for (int i = 0; i < MAIN_RINGS - 1; ++i)
+        {
+            float seg_deg = HAND_SEG_ANG1[i] * g;
+            float rad = seg_deg * Mathf.Deg2Rad;
+            Vector3 step = new Vector3(s * Mathf.Sin(rad), -Mathf.Cos(rad), 0f) * HAND_SEG_LEN[i];
+            m_pos[i + 1] = m_pos[i] + step;
+            // Smooth ring normal tilt as average of incoming and outgoing segment angles
+            float next_deg = (i + 1 < HAND_SEG_ANG1.Length) ? HAND_SEG_ANG1[i + 1] * g : seg_deg;
+            m_ang[i + 1] = (i == MAIN_RINGS - 2) ? seg_deg : 0.5f * (seg_deg + next_deg);
+        }
+
+        int idx = 0;
+        for (int r = 0; r < MAIN_RINGS; ++r)
+        {
+            Quaternion rot = Quaternion.Euler(0f, 0f, s * m_ang[r]);
+            float rx = HAND_RING_RX[r];
+            float rz = HAND_RING_RZ[r];
+            float exp = HAND_RING_EXP[r];
+            for (int k = 0; k < SIDES; ++k)
+            {
+                float a = (k / (float)SIDES) * Mathf.PI * 2f;
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+                Vector3 local_pt = new Vector3(
+                    Mathf.Sign(ca) * Mathf.Pow(Mathf.Abs(ca), exp) * rx,
+                    0f,
+                    Mathf.Sign(sa) * Mathf.Pow(Mathf.Abs(sa), exp) * rz);
+                verts[idx++] = m_pos[r] + rot * local_pt;
+            }
+        }
+
+        // Wrist cap
+        verts[idx++] = new Vector3(0f, +0.027f, 0f);
+        // Fingertip vertex
+        float tip_rad = (188f * g) * Mathf.Deg2Rad;
+        verts[idx++] = m_pos[MAIN_RINGS - 1] + new Vector3(s * Mathf.Sin(tip_rad), -Mathf.Cos(tip_rad), 0f) * 0.006f;
+
+        // --- 2. 2-Segment Thumb kinematic spine (stays parallel to +Z index edge, bends opposite to meet fingertips) ---
+        Vector3 t_open_dir = new Vector3(s * 0.16f, -0.74f, 0.65f).normalized;
+        Vector3[] t_cup_dirs =
+        {
+            new Vector3(s * 0.72f, -0.10f,  0.68f).normalized, // T0->T1: emerge to +Z index edge & forward
+            new Vector3(s * 0.96f, -0.22f,  0.16f).normalized, // T1->T2: arch over top of X=0 cup hole (parallel to index side)
+            new Vector3(-s * 0.08f, -0.99f, -0.10f).normalized, // T2->T3: bend DOWN opposite to fingers
+            new Vector3(-s * 0.35f, -0.92f, -0.16f).normalized  // T3->T4: curl slightly inward to meet fingertips
+        };
+
+        Vector3[] t_pos = new Vector3[THUMB_RINGS];
+        Vector3[] t_seg_dir = new Vector3[THUMB_RINGS - 1];
+        // Root follows the slight outward palm bow so the thumb never detaches from the palm
+        t_pos[0] = Vector3.Lerp(m_pos[1], m_pos[2], 0.45f) + new Vector3(0f, 0f, 0.015f);
+
+        for (int i = 0; i < THUMB_RINGS - 1; ++i)
+        {
+            t_seg_dir[i] = Vector3.Slerp(t_open_dir, t_cup_dirs[i], g).normalized;
+            t_pos[i + 1] = t_pos[i] + t_seg_dir[i] * THUMB_SEG_LEN[i];
+        }
+
+        for (int r = 0; r < THUMB_RINGS; ++r)
+        {
+            Vector3 tan = (r == 0) ? t_seg_dir[0]
+                        : (r == THUMB_RINGS - 1) ? t_seg_dir[THUMB_RINGS - 2]
+                        : (t_seg_dir[r - 1] + t_seg_dir[r]).normalized;
+            Quaternion rot = Quaternion.FromToRotation(Vector3.down, tan);
+            float rx = THUMB_RING_RX[r];
+            float rz = THUMB_RING_RZ[r];
+            for (int k = 0; k < SIDES; ++k)
+            {
+                float a = (k / (float)SIDES) * Mathf.PI * 2f;
+                Vector3 local_pt = new Vector3(Mathf.Cos(a) * rx, 0f, Mathf.Sin(a) * rz);
+                verts[idx++] = t_pos[r] + rot * local_pt;
+            }
+        }
+
+        // Thumb base cap & tip cap
+        verts[idx++] = t_pos[0] - t_seg_dir[0] * 0.003f;
+        verts[idx++] = t_pos[THUMB_RINGS - 1] + t_seg_dir[THUMB_RINGS - 2] * 0.004f;
+    }
+
+    /// <summary> Builds and parents a procedural articulated hand under the arm's hand transform,
+    /// compensating for Blender FBX parent scale while preserving character height scaling. </summary>
+    public static smooth_hand_mesh attach_procedural_hand(
+        Transform hand,
+        float palm_sign,
+        bool is_right,
+        float character_world_scale,
+        Material skin_mat,
+        Color? skin_tint = null,
+        float initial_grip = 0.22f)
+    {
+        if (hand == null) return null;
+        var sh = build_smooth_hand_mesh(palm_sign, is_right, initial_grip);
+
+        var hand_go = new GameObject("hand_smooth_lowpoly");
+        hand_go.layer = hand.gameObject.layer;
+        hand_go.transform.position = hand.position;
+        hand_go.transform.rotation = hand.rotation;
+        hand_go.transform.localScale = Vector3.one * Mathf.Max(character_world_scale, 1e-3f);
+        hand_go.AddComponent<MeshFilter>().sharedMesh = sh.mesh;
+        var mr = hand_go.AddComponent<MeshRenderer>();
+        if (skin_mat != null) mr.sharedMaterial = skin_mat;
+        var sk = hand_go.AddComponent<skin>();
+        if (skin_tint.HasValue) sk.color = skin_tint.Value;
+        hand_go.transform.SetParent(hand, worldPositionStays: true);
+        return sh;
+    }
+
+    /// <summary> Smoothly updates a hand mesh's finger/thumb grip (0 = open flat, 1 = full cup/fist). </summary>
+    public static void update_hand_grip(smooth_hand_mesh sh, float grip)
+    {
+        if (sh == null || sh.mesh == null) return;
+        float g = Mathf.Clamp01(grip);
+        if (Mathf.Abs(sh.last_grip - g) < 0.002f) return;
+        sh.last_grip = g;
+
+        write_hand_verts_for_grip(sh, g);
+        sh.mesh.SetVertices(sh.work_verts);
+        sh.mesh.RecalculateNormals();
+        sh.mesh.RecalculateBounds();
     }
 }
