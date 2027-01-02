@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
@@ -37,10 +37,13 @@ public class mouse_item : MonoBehaviour
     {
         if (!Cursor.visible)
         {
-            if (origin == null || !origin.gameObject.activeInHierarchy) 
-                player.current.inventory.add(item, count);
-            else
-                origin.add(item, count);
+            if (item != null && count > 0)
+            {
+                if (origin == null || !origin.gameObject.activeInHierarchy)
+                    player.current.inventory.add(item, count);
+                else
+                    origin.add(item, count);
+            }
             count = 0;
         }
 

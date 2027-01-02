@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -472,7 +472,11 @@ public class networked : MonoBehaviour
             return;
         }
 
-        // Deactivate the object immediately, but actually delete only 
+        // Ignore duplicate delete calls while already deactivated / awaiting registration
+        if (!gameObject.activeSelf && awaiting_delete != null)
+            return;
+
+        // Deactivate the object immediately, but actually delete only
         // once we have a positive network ID.
         // (so that we can tell the server exactly which object was deleted)
         gameObject.SetActive(false);
@@ -719,6 +723,7 @@ public class networked : MonoBehaviour
         if (!delete_callbacks.TryGetValue(network_id, out delete_success_callback callback))
             throw new System.Exception("Recived unexpected delete confirmation!");
 
+        delete_callbacks.Remove(network_id);
         callback();
     }
 }
