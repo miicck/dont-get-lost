@@ -148,13 +148,20 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
 
         interaction?.interact(this);
 
-        // Periodically keep carried weapon visibly sheathed at the belt when out of combat
+        // Periodically keep carried weapon synced (with a 1.5s sheath grace window so brief
+        // task retargets/pathing hiccups never flicker the weapon between hand and belt)
+        bool in_combat = interaction is melee_fight;
+        if (in_combat)
+            last_combat_time = Time.time;
+
         weapon_sync_timer += Time.deltaTime;
         if (weapon_sync_timer >= 0.5f)
         {
             weapon_sync_timer = 0f;
-            bool in_combat = interaction is melee_fight;
-            set_held_combat_weapon(equipped_melee_weapon(), drawn: in_combat);
+            bool should_be_drawn = held_combat_weapon_drawn
+                ? (in_combat || (Time.time - last_combat_time) < 1.5f)
+                : false;
+            set_held_combat_weapon(equipped_melee_weapon(), drawn: should_be_drawn);
         }
 
         GetComponentInChildren<facial_expression>().expression = current_expression();
@@ -172,6 +179,8 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
     string held_combat_weapon_name;
     bool held_combat_weapon_drawn = false;
     float weapon_sync_timer = 0f;
+    float last_combat_time = -10f;
+    float last_sheath_sound_time = -10f;
 
     /// <summary> Finds the strongest melee weapon carried in this settler's inventory. </summary>
     public override melee_weapon equipped_melee_weapon()
@@ -231,9 +240,11 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
             held_combat_weapon_drawn == drawn)
             return;
 
-        // Play procedural unsheath/sheath sound when transitioning between belt and hand
-        if (held_combat_weapon != null && held_combat_weapon_drawn != drawn)
+        // Play procedural unsheath/sheath sound when transitioning between belt and hand (with cooldown)
+        if (held_combat_weapon != null && held_combat_weapon_drawn != drawn &&
+            (Time.time - last_sheath_sound_time) >= 1.2f)
         {
+            last_sheath_sound_time = Time.time;
             var stance = melee_fight.stance_for_weapon(weapon_prefab);
             if (drawn) combat_audio.play_unsheath(transform.position, stance);
             else combat_audio.play_sheath(transform.position, stance);

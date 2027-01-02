@@ -29,9 +29,6 @@ public class melee_fight : character_interactable
         hit_landed_target = false;
         swing_index_me = 0;
         swing_index_target = 0;
-
-        if (c is settler s)
-            s.set_held_combat_weapon(s.equipped_melee_weapon(), drawn: true);
     }
 
     protected override void on_unassign(character c)
@@ -44,8 +41,6 @@ public class melee_fight : character_interactable
             foreach (var a in c.GetComponentsInChildren<arm>())
                 a.set_hand_grip(0.22f);
         }
-        if (c is settler s)
-            s.set_held_combat_weapon(s.equipped_melee_weapon(), drawn: false);
     }
 
     static int effective_damage(character attacker, out melee_weapon weapon)
