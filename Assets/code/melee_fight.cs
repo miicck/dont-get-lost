@@ -113,8 +113,12 @@ public class melee_fight : character_interactable
         int dmg_me = effective_damage(c, out melee_weapon weapon_me);
         int dmg_target = effective_damage(fighting, out melee_weapon weapon_target);
 
-        // Keep the settler's visual sword drawn & synced during combat
-        if (c is settler s) s.set_held_combat_weapon(weapon_me, drawn: true);
+        // Keep the settler's visual sword drawn & synced during active combat
+        if (c is settler s)
+        {
+            s.mark_active_combat();
+            s.set_held_combat_weapon(weapon_me, drawn: true);
+        }
 
         float time_me = effective_attack_time(c, weapon_me);
         float time_target = effective_attack_time(fighting, weapon_target);

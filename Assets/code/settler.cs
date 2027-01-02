@@ -135,6 +135,9 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         // Freeze settler during impact hitstop
         if (tick_hitstop(Time.deltaTime)) return;
 
+        // Keep carried weapon synced even while walking (controller != null) or talking to player
+        sync_held_weapon();
+
         if (controller != null)
         {
             // Under control by a character controller
@@ -148,23 +151,23 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
 
         interaction?.interact(this);
 
-        // Periodically keep carried weapon synced (with a 1.5s sheath grace window so brief
-        // task retargets/pathing hiccups never flicker the weapon between hand and belt)
-        bool in_combat = interaction is melee_fight;
-        if (in_combat)
-            last_combat_time = Time.time;
-
-        weapon_sync_timer += Time.deltaTime;
-        if (weapon_sync_timer >= 0.5f)
-        {
-            weapon_sync_timer = 0f;
-            bool should_be_drawn = held_combat_weapon_drawn
-                ? (in_combat || (Time.time - last_combat_time) < 1.5f)
-                : false;
-            set_held_combat_weapon(equipped_melee_weapon(), drawn: should_be_drawn);
-        }
-
         GetComponentInChildren<facial_expression>().expression = current_expression();
+    }
+
+    public void mark_active_combat()
+    {
+        last_combat_time = Time.time;
+    }
+
+    void sync_held_weapon()
+    {
+        weapon_sync_timer += Time.deltaTime;
+        if (weapon_sync_timer < 0.5f) return;
+        weapon_sync_timer = 0f;
+
+        bool active_fight = (Time.time - last_combat_time) < 1.5f;
+        bool should_be_drawn = held_combat_weapon_drawn && active_fight;
+        set_held_combat_weapon(equipped_melee_weapon(), drawn: should_be_drawn);
     }
 
     facial_expression.EXPRESSION current_expression()
@@ -257,6 +260,11 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
 
         held_combat_weapon_name = weapon_prefab.name;
         held_combat_weapon_drawn = drawn;
+        if (!drawn)
+        {
+            foreach (var a in GetComponentsInChildren<arm>())
+                a.set_hand_grip(0.22f);
+        }
 
         // Build a pure visual hierarchy from the prefab's MeshFilters so networked/physics
         // components on the item prefab never run or flicker
