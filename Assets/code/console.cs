@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -103,6 +103,27 @@ public class console : MonoBehaviour
             command = (args) =>
             {
                 if (args.Length < 2) return console_error("Not enough arguments!");
+                string arg = args[1].ToLowerInvariant();
+                if (arg == "night")
+                {
+                    time_manager.time = 1.3f;
+                    time_manager.local_time_of_day_paused = true;
+                    popup_message.create("Time locked to night");
+                    return true;
+                }
+                if (arg == "day")
+                {
+                    time_manager.time = 0.5f;
+                    time_manager.local_time_of_day_paused = true;
+                    popup_message.create("Time locked to day");
+                    return true;
+                }
+                if (arg == "cycle")
+                {
+                    time_manager.local_time_of_day_paused = false;
+                    popup_message.create("Day/night cycle resumed");
+                    return true;
+                }
                 if (!float.TryParse(args[1], out float t))
                     return console_error("Could not parse time from " + args[1]);
                 if (t < 0 || t > 2f)
@@ -111,9 +132,8 @@ public class console : MonoBehaviour
                 return true;
             },
 
-            description = "Sets the current time of day. The time is in the range [0, 2], where 0 is the" +
-                          " start of the day and 1 is the start of the night.",
-            usage_example = "time 0"
+            description = "Sets the current time of day. Accepts [0, 2] (0 = day, 1 = night), or 'day', 'night', 'cycle'.",
+            usage_example = "time 0\ntime night\ntime day\ntime cycle"
         },
 
         ["kill_all"] = new console_info
@@ -670,6 +690,45 @@ public class console : MonoBehaviour
 
             description = "Modify the nutrition values for all settlers by the amount given.",
             usage_example = "mod_settler_nutrition -255"
+        },
+
+        ["light_stats"] = new console_info
+        {
+            command = (args) =>
+            {
+                popup_message.create(light_manager.stats_summary());
+                return true;
+            },
+
+            description = "Display active pooled HDRP building light stats.",
+            usage_example = "light_stats"
+        },
+
+        ["light_cap"] = new console_info
+        {
+            command = (args) =>
+            {
+                if (args.Length < 2 || !int.TryParse(args[1], out int cap))
+                    return console_error("Usage: light_cap <1..512> (currently " + light_manager.max_active_lights + ")");
+                light_manager.set_light_cap(cap);
+                popup_message.create("Active building light cap set to " + light_manager.max_active_lights);
+                return true;
+            },
+
+            description = "Set the max simultaneous active HDRP point lights for placed torches/lanterns.",
+            usage_example = "light_cap 80"
+        },
+
+        ["perf"] = new console_info
+        {
+            command = (args) =>
+            {
+                light_manager.toggle_perf_hud();
+                return true;
+            },
+
+            description = "Toggle the compact Performance & Lighting overlay (same as F5).",
+            usage_example = "perf"
         },
 
         ["infinite_health"] = new console_info

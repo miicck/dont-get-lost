@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -163,6 +163,8 @@ public class game : MonoBehaviour
             debug_panel.SetActive(!debug_panel.activeInHierarchy);
         if (controls.triggered(controls.BIND.TOGGLE_CONTROL_DEBUG_INFO))
             controls_debug_panel.SetActive(!controls_debug_panel.activeInHierarchy);
+        if (Input.GetKeyDown(KeyCode.F5))
+            light_manager.toggle_perf_hud();
 
         // Increase/Decrease render ranges
         if (controls.triggered(controls.BIND.INCREASE_RENDER_RANGE)) render_range_target += 10f;
@@ -214,6 +216,8 @@ public class game : MonoBehaviour
                 world.info() + "\n" +
                 "\nGRAPHICS\n" +
                 graphics_info() + "\n" +
+                "\nBUILDING LIGHTS\n" +
+                light_manager.debug_info() + "\n" +
                 "\nSERVER\n" +
                 server.info() + "\n" +
                 "\nCLIENT\n" +
