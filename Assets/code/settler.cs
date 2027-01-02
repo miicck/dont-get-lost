@@ -478,7 +478,10 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
     public networked_variables.net_job_priorities job_priorities;
     public networked_variables.net_skills skills;
     public networked_variables.net_float height_scale;
-    public networked_variables.net_float body_muscle;
+    // Prefixed with z_ so networked.cs alphabetical field sorting places this AFTER all vanilla fields
+    // (including character.y_rotation), preserving 100% backwards-compatibility with existing saves!
+    public networked_variables.net_float z_body_muscle;
+    public networked_variables.net_float body_muscle => z_body_muscle;
 
     public override float position_resolution() => 0.1f;
     public override float position_lerp_speed() => 2f;
@@ -558,7 +561,7 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         bottom_color = new networked_variables.net_color();
         net_hair_color = new networked_variables.net_color();
         height_scale = new networked_variables.net_float();
-        body_muscle = new networked_variables.net_float(min_value: 0f, max_value: 1f);
+        z_body_muscle = new networked_variables.net_float(min_value: 0f, max_value: 1f);
         players_interacting_with = new networked_variables.net_int();
         job_priorities = new networked_variables.net_job_priorities();
         skills = new networked_variables.net_skills();
@@ -597,7 +600,7 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
             base.height = height_scale.value * 1.5f + 0.2f;
         };
 
-        body_muscle.on_change = () => apply_body_muscle(body_muscle.value);
+        z_body_muscle.on_change = () => apply_body_muscle(z_body_muscle.value);
 
         job_priorities.on_change = () =>
         {
@@ -638,7 +641,7 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         bottom_color.value = character_colors.clothing_brown;
         net_hair_color.value = character_colors.random_hair_color();
         height_scale.value = Random.Range(0.8f, 1.2f);
-        body_muscle.value = Random.Range(0f, 1f);
+        z_body_muscle.value = Random.Range(0f, 1f);
 
         foreach (var j in skill.all)
             skills.modify_xp(j, skill.level_to_xp(Random.Range(0, 10)));
