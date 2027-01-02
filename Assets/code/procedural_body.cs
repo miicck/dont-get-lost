@@ -96,7 +96,7 @@ public static class procedural_body
             shirt_top_cut = 0.89f,
             shirt_mid_cut = 0.86f,
             shirt_low_cut = 0.45f,
-            shorts_waist_w = 1.12f,
+            shorts_waist_w = 1.10f,
             shorts_waist_d = 1.24f,
             shorts_waist_d_muscle = 0.24f,
             shorts_leg_r = 1.13f,

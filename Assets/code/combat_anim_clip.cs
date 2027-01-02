@@ -211,8 +211,8 @@ public class combat_anim_clip
                 return new stance_pose(AXE_GUARD_HAND, AXE_GUARD_WRIST, 0.90f, AXE_GUARD_OFF, AXE_GUARD_OFF_WRIST, 0.52f, 0f);
             default:
                 return new stance_pose(
-                    FISTS_GUARD_RIGHT, Vector3.zero, 1.00f,
-                    FISTS_GUARD_LEFT, Vector3.zero, 1.00f,
+                    FISTS_GUARD_RIGHT, Vector3.zero, 2.00f,
+                    FISTS_GUARD_LEFT, Vector3.zero, 2.00f,
                     10f,
                     FISTS_GUARD_RIGHT_ELBOW_OUT, FISTS_GUARD_LEFT_ELBOW_OUT);
         }

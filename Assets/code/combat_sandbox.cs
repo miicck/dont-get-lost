@@ -13,7 +13,7 @@ public class combat_sandbox : MonoBehaviour
     [System.NonSerialized] public float weapon_scale = 0.75f;
     [System.NonSerialized] public Vector3 weapon_local_pos_offset = new Vector3(0.00f, -0.04f, -0.01f);
     [System.NonSerialized] public Vector3 weapon_local_rot_offset = new Vector3(90f, 0f, 0f);
-    [System.NonSerialized] public Vector3 sheath_local_pos_offset = new Vector3(-0.12f, 0.01f, 0.00f);
+    [System.NonSerialized] public Vector3 sheath_local_pos_offset = new Vector3(-0.14f, 0.01f, 0.00f);
     [System.NonSerialized] public Vector3 sheath_local_rot_offset = new Vector3(180f, 0f, 0f);
     [System.NonSerialized] public float attack_cycle_time = 0.9f;
     [System.NonSerialized] public float hitstop_seconds = 0.065f;
@@ -496,7 +496,7 @@ public class combat_sandbox : MonoBehaviour
         weapon_scale = 0.75f;
         weapon_local_pos_offset = new Vector3(0.00f, -0.04f, -0.01f);
         weapon_local_rot_offset = new Vector3(90f, 0f, 0f);
-        sheath_local_pos_offset = new Vector3(-0.12f, 0.01f, 0.00f);
+        sheath_local_pos_offset = new Vector3(-0.14f, 0.01f, 0.00f);
         sheath_local_rot_offset = new Vector3(180f, 0f, 0f);
 
         // Clear numeric buffers so every input box refreshes to the reset defaults
@@ -1808,22 +1808,21 @@ public class combat_sandbox : MonoBehaviour
 
     void draw_mode_picker_gui()
     {
-        float w = 440f;
-        float h = 230f;
+        float w = 320f;
+        float h = 165f;
         Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
 
         GUI.Box(r, "Select Sandbox Mode");
         GUILayout.BeginArea(new Rect(r.x + 18, r.y + 34, r.width - 36, r.height - 46));
 
-        GUILayout.Label("Choose a workspace (you can switch modes anytime from the top bar):");
-        GUILayout.Space(10);
+        GUILayout.Space(6);
 
-        if (GUILayout.Button("NPC Model Sandbox\nGenerate multiple randomized NPCs, test proportions, hair, gear & joints", GUILayout.Height(62)))
+        if (GUILayout.Button("NPC Model Sandbox", GUILayout.Height(44)))
             switch_mode(SANDBOX_MODE.NPC_SANDBOX);
 
         GUILayout.Space(10);
 
-        if (GUILayout.Button("Combat Sandbox\nTune weapon stances, 3-keypoint attacks, hit zones, VFX/audio & full battles", GUILayout.Height(62)))
+        if (GUILayout.Button("Combat Sandbox", GUILayout.Height(44)))
             switch_mode(SANDBOX_MODE.COMBAT_SANDBOX);
 
         GUILayout.EndArea();
@@ -1943,7 +1942,7 @@ public class combat_sandbox : MonoBehaviour
         // Live hand cup test slider when in check pose / peace mode (0 = flat, 1 = full circle with thumb)
         if (!combat_stance_enabled || active_model_pose != MODEL_POSE.NONE)
         {
-            float next_cup = draw_float_control("preview_cup", "Hand Cup", preview_hand_cup, 0f, 1f, 0.05f, "0.00");
+            float next_cup = draw_float_control("preview_cup", "Hand Grip", preview_hand_cup, 0f, 2f, 0.05f, "0.00");
             if (Mathf.Abs(next_cup - preview_hand_cup) > 1e-4f)
             {
                 preview_hand_cup = next_cup;
@@ -2151,7 +2150,7 @@ public class combat_sandbox : MonoBehaviour
                 sp.right_wrist.x = draw_float_control("st_rwx", "R Wrist X", sp.right_wrist.x, -180f, 180f, 5f, "0.#", COL_X);
                 sp.right_wrist.y = draw_float_control("st_rwy", "R Wrist Y", sp.right_wrist.y, -180f, 180f, 5f, "0.#", COL_Y);
                 sp.right_wrist.z = draw_float_control("st_rwz", "R Wrist Z", sp.right_wrist.z, -180f, 180f, 5f, "0.#", COL_Z);
-                sp.right_grip = draw_float_control("st_rgrip", "R Cup/Grip", sp.right_grip, 0f, 1f, 0.05f, "0.00");
+                sp.right_grip = draw_float_control("st_rgrip", "R Cup/Fist", sp.right_grip, 0f, 2f, 0.05f, "0.00");
 
                 GUILayout.Label(selected_stance + " Stance — Left Hand:");
                 Vector3 lh_before = sp.left_hand;
@@ -2186,7 +2185,7 @@ public class combat_sandbox : MonoBehaviour
                 sp.left_wrist.x = draw_float_control("st_lwx", "L Wrist X", sp.left_wrist.x, -180f, 180f, 5f, "0.#", COL_X);
                 sp.left_wrist.y = draw_float_control("st_lwy", "L Wrist Y", sp.left_wrist.y, -180f, 180f, 5f, "0.#", COL_Y);
                 sp.left_wrist.z = draw_float_control("st_lwz", "L Wrist Z", sp.left_wrist.z, -180f, 180f, 5f, "0.#", COL_Z);
-                sp.left_grip = draw_float_control("st_lgrip", "L Cup/Grip", sp.left_grip, 0f, 1f, 0.05f, "0.00");
+                sp.left_grip = draw_float_control("st_lgrip", "L Cup/Fist", sp.left_grip, 0f, 2f, 0.05f, "0.00");
 
                 sp.torso_yaw = draw_float_control("st_yaw", "Torso Yaw", sp.torso_yaw, -60f, 60f, 2f, "0.#", COL_TWIST);
 

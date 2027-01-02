@@ -611,9 +611,10 @@ public static class procedural_limb
     static readonly float[] HAND_RING_RZ  = { 0.020f, 0.024f, 0.031f, 0.032f, 0.030f, 0.024f, 0.014f };
     static readonly float[] HAND_RING_EXP = { 1.00f,  0.92f,  0.78f,  0.74f,  0.74f,  0.80f,  0.92f  };
     static readonly float[] HAND_SEG_LEN  = { 0.020f, 0.026f, 0.026f, 0.028f, 0.024f, 0.014f }; // r0->r1 .. r5->r6
-    // Target cumulative bend angles (deg) at grip=1.0: negative = palm bows outward (-palm_sign*X),
-    // positive = fingers curl around bottom & up front of the X=0 cup hole in line with the forearm
+    // Target cumulative bend angles (deg) at grip=1.0 (weapon cup: hollow O-hole in line with forearm)
     static readonly float[] HAND_SEG_ANG1 = { 0f, -36f, -24f, 44f, 118f, 168f };
+    // Target cumulative bend angles (deg) at grip=2.0 (fully clenched fist: flat palm, fingers folded tight against palm)
+    static readonly float[] HAND_SEG_ANG2 = { 0f, -4f, 12f, 98f, 182f, 248f };
 
     // 2-segment thumb ring cross-sections & segment lengths
     static readonly float[] THUMB_RING_RX = { 0.012f, 0.011f, 0.010f, 0.008f, 0.005f };
@@ -686,7 +687,7 @@ public static class procedural_limb
             tris.Add(t_last + k); tris.Add(t_last + kn); tris.Add(t_tip_idx);
         }
 
-        float g0 = Mathf.Clamp01(initial_grip);
+        float g0 = Mathf.Clamp(initial_grip, 0f, 2f);
         var sh = new smooth_hand_mesh
         {
             mesh = new Mesh { name = "smooth_lowpoly_hand" },
@@ -712,20 +713,26 @@ public static class procedural_limb
         float s = sh.palm_sign;
         Vector3[] verts = sh.work_verts;
 
-        // --- 1. Main hand kinematic spine (constant segment lengths at every grip 0..1) ---
+        // --- 1. Main hand kinematic spine (0..1 = open -> weapon cup; 1..2 = weapon cup -> clenched fist) ---
         Vector3[] m_pos = new Vector3[MAIN_RINGS];
         float[] m_ang = new float[MAIN_RINGS];
         m_pos[0] = new Vector3(0f, +0.024f, 0f);
         m_ang[0] = 0f;
 
+        float fist_t = Mathf.Clamp01(g - 1f);
+        float cup_t = Mathf.Clamp01(g);
+
+        float eval_seg_deg(int i) =>
+            (g <= 1f) ? (HAND_SEG_ANG1[i] * cup_t) : Mathf.Lerp(HAND_SEG_ANG1[i], HAND_SEG_ANG2[i], fist_t);
+
         for (int i = 0; i < MAIN_RINGS - 1; ++i)
         {
-            float seg_deg = HAND_SEG_ANG1[i] * g;
+            float seg_deg = eval_seg_deg(i);
             float rad = seg_deg * Mathf.Deg2Rad;
             Vector3 step = new Vector3(s * Mathf.Sin(rad), -Mathf.Cos(rad), 0f) * HAND_SEG_LEN[i];
             m_pos[i + 1] = m_pos[i] + step;
             // Smooth ring normal tilt as average of incoming and outgoing segment angles
-            float next_deg = (i + 1 < HAND_SEG_ANG1.Length) ? HAND_SEG_ANG1[i + 1] * g : seg_deg;
+            float next_deg = (i + 1 < HAND_SEG_ANG1.Length) ? eval_seg_deg(i + 1) : seg_deg;
             m_ang[i + 1] = (i == MAIN_RINGS - 2) ? seg_deg : 0.5f * (seg_deg + next_deg);
         }
 
@@ -752,10 +759,11 @@ public static class procedural_limb
         // Wrist cap
         verts[idx++] = new Vector3(0f, +0.027f, 0f);
         // Fingertip vertex
-        float tip_rad = (188f * g) * Mathf.Deg2Rad;
+        float tip_deg = (g <= 1f) ? (188f * cup_t) : Mathf.Lerp(188f, 260f, fist_t);
+        float tip_rad = tip_deg * Mathf.Deg2Rad;
         verts[idx++] = m_pos[MAIN_RINGS - 1] + new Vector3(s * Mathf.Sin(tip_rad), -Mathf.Cos(tip_rad), 0f) * 0.006f;
 
-        // --- 2. 2-Segment Thumb kinematic spine (stays parallel to +Z index edge, bends opposite to meet fingertips) ---
+        // --- 2. 2-Segment Thumb kinematic spine (0..1 = cup around handle; 1..2 = lock across curled fingers for clenched fist) ---
         Vector3 t_open_dir = new Vector3(s * 0.16f, -0.74f, 0.65f).normalized;
         Vector3[] t_cup_dirs =
         {
@@ -764,15 +772,24 @@ public static class procedural_limb
             new Vector3(-s * 0.08f, -0.99f, -0.10f).normalized, // T2->T3: bend DOWN opposite to fingers
             new Vector3(-s * 0.35f, -0.92f, -0.16f).normalized  // T3->T4: curl slightly inward to meet fingertips
         };
+        Vector3[] t_fist_dirs =
+        {
+            new Vector3(s * 0.62f, -0.42f,  0.66f).normalized, // T0->T1: emerge at palm side
+            new Vector3(s * 0.78f, -0.58f, -0.22f).normalized, // T1->T2: angle across the index knuckle
+            new Vector3(s * 0.25f, -0.42f, -0.87f).normalized, // T2->T3: lock horizontally across curled fingers (-Z)
+            new Vector3(-s * 0.15f, -0.18f, -0.97f).normalized // T3->T4: thumb tip rests snugly against middle finger
+        };
 
         Vector3[] t_pos = new Vector3[THUMB_RINGS];
         Vector3[] t_seg_dir = new Vector3[THUMB_RINGS - 1];
-        // Root follows the slight outward palm bow so the thumb never detaches from the palm
+        // Root follows the palm so the thumb never detaches
         t_pos[0] = Vector3.Lerp(m_pos[1], m_pos[2], 0.45f) + new Vector3(0f, 0f, 0.015f);
 
         for (int i = 0; i < THUMB_RINGS - 1; ++i)
         {
-            t_seg_dir[i] = Vector3.Slerp(t_open_dir, t_cup_dirs[i], g).normalized;
+            t_seg_dir[i] = (g <= 1f)
+                ? Vector3.Slerp(t_open_dir, t_cup_dirs[i], cup_t).normalized
+                : Vector3.Slerp(t_cup_dirs[i], t_fist_dirs[i], fist_t).normalized;
             t_pos[i + 1] = t_pos[i] + t_seg_dir[i] * THUMB_SEG_LEN[i];
         }
 
@@ -825,11 +842,11 @@ public static class procedural_limb
         return sh;
     }
 
-    /// <summary> Smoothly updates a hand mesh's finger/thumb grip (0 = open flat, 1 = full cup/fist). </summary>
+    /// <summary> Smoothly updates a hand mesh's finger/thumb grip (0 = open flat, 1 = weapon cup, 2 = clenched fist). </summary>
     public static void update_hand_grip(smooth_hand_mesh sh, float grip)
     {
         if (sh == null || sh.mesh == null) return;
-        float g = Mathf.Clamp01(grip);
+        float g = Mathf.Clamp(grip, 0f, 2f);
         if (Mathf.Abs(sh.last_grip - g) < 0.002f) return;
         sh.last_grip = g;
 

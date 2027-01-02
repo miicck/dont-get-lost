@@ -259,7 +259,7 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         else
         {
             // Sheathed on the left side of the belt
-            Vector3 belt_offset = -transform.right * (0.12f * armour_scale())
+            Vector3 belt_offset = -transform.right * (0.14f * armour_scale())
                                   + Vector3.up * (0.01f * armour_scale());
             root.transform.position = anchor.position + belt_offset;
             root.transform.rotation = transform.rotation * Quaternion.Euler(180f, 0f, 0f);
@@ -478,6 +478,7 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
     public networked_variables.net_job_priorities job_priorities;
     public networked_variables.net_skills skills;
     public networked_variables.net_float height_scale;
+    public networked_variables.net_float body_muscle;
 
     public override float position_resolution() => 0.1f;
     public override float position_lerp_speed() => 2f;
@@ -557,6 +558,7 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         bottom_color = new networked_variables.net_color();
         net_hair_color = new networked_variables.net_color();
         height_scale = new networked_variables.net_float();
+        body_muscle = new networked_variables.net_float(min_value: 0f, max_value: 1f);
         players_interacting_with = new networked_variables.net_int();
         job_priorities = new networked_variables.net_job_priorities();
         skills = new networked_variables.net_skills();
@@ -572,13 +574,13 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         top_color.on_change = () =>
         {
             foreach (var r in top_underclothes)
-                utils.set_color(r.material, top_color.value);
+                if (r != null) utils.set_color(r.material, top_color.value);
         };
 
         bottom_color.on_change = () =>
         {
             foreach (var r in bottom_underclothes)
-                utils.set_color(r.material, bottom_color.value);
+                if (r != null) utils.set_color(r.material, bottom_color.value);
         };
 
         net_hair_color.on_change = () =>
@@ -595,11 +597,29 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
             base.height = height_scale.value * 1.5f + 0.2f;
         };
 
+        body_muscle.on_change = () => apply_body_muscle(body_muscle.value);
+
         job_priorities.on_change = () =>
         {
             // Recalulate priority order
             skill_priority_order = null;
         };
+    }
+
+    public void apply_body_muscle(float muscle)
+    {
+        float m = Mathf.Clamp01(muscle);
+        Color? skin_c = skin_color != null ? (Color?)skin_color.value : null;
+        Color? top_c = top_color != null ? (Color?)top_color.value : null;
+        Color? bot_c = bottom_color != null ? (Color?)bottom_color.value : null;
+
+        foreach (var a in GetComponentsInChildren<arm>())
+            a.set_arm_build(m, skin_c);
+        foreach (var l in GetComponentsInChildren<leg>())
+            l.set_leg_build(m, skin_c);
+        var b = GetComponentInChildren<body>();
+        if (b != null)
+            b.set_body_build(m, top_c, bot_c);
     }
 
     public override void on_create()
@@ -616,6 +636,7 @@ public class settler : character, IPlayerInteractable, ICanEquipArmour
         bottom_color.value = character_colors.clothing_brown;
         net_hair_color.value = character_colors.random_hair_color();
         height_scale.value = Random.Range(0.8f, 1.2f);
+        body_muscle.value = Random.Range(0f, 1f);
 
         foreach (var j in skill.all)
             skills.modify_xp(j, skill.level_to_xp(Random.Range(0, 10)));

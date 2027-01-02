@@ -855,8 +855,8 @@ public class npc_sandbox : MonoBehaviour
         GUILayout.EndHorizontal();
 
         GUILayout.BeginHorizontal();
-        GUILayout.Label("Hand Cup (" + hand_cup.ToString("0.00") + ")", GUILayout.Width(112));
-        hand_cup = GUILayout.HorizontalSlider(hand_cup, 0f, 1f);
+        GUILayout.Label("Hand Grip (" + hand_cup.ToString("0.00") + ")", GUILayout.Width(112));
+        hand_cup = GUILayout.HorizontalSlider(hand_cup, 0f, 2f);
         GUILayout.EndHorizontal();
 
         GUILayout.BeginHorizontal();
