@@ -319,7 +319,7 @@ public class inventory : networked, IItemCollection
                     if (isn.item_name == mi.item.name)
                     {
                         int cur_count = Mathf.Max(isn.count, 0);
-                        int space = inventory_slot_networked.MAX_STACK_SIZE - cur_count;
+                        int space = Mathf.Max(inventory_slot_networked.MAX_STACK_SIZE - cur_count, 0);
                         int want_add = right_click ? 1 : mi.count;
                         int add_amt = Mathf.Min(want_add, space);
                         if (add_amt <= 0) return; // Stack already at MAX_STACK_SIZE
@@ -431,18 +431,11 @@ public class inventory : networked, IItemCollection
         {
             // We're putting the item(s) in this slot
             // Create a networked slot with the corresponding info
+            int put_count = right_click ? 1 : Mathf.Min(mi.count, inventory_slot_networked.MAX_STACK_SIZE);
             var isn = (inventory_slot_networked)client.create(
                 transform.position, "misc/networked_inventory_slot", this);
-            if (right_click)
-            {
-                isn.set_item_count_index(mi.item, 1, slot_index);
-                mi.count--;
-            }
-            else
-            {
-                isn.set_item_count_index(mi.item, mi.count, slot_index);
-                mi.count = 0;
-            }
+            isn.set_item_count_index(mi.item, put_count, slot_index);
+            mi.count -= put_count;
         }
     }
 
@@ -469,7 +462,7 @@ public class inventory : networked, IItemCollection
             if (isn == null || isn.is_pending_delete) continue;
             if (isn.item_name == item.name)
             {
-                capacity += (long)inventory_slot_networked.MAX_STACK_SIZE - Mathf.Max(isn.count, 0);
+                capacity += System.Math.Max((long)inventory_slot_networked.MAX_STACK_SIZE - Mathf.Max(isn.count, 0), 0L);
                 if (capacity >= count) return true;
             }
             networked_indicies.Add(isn.index);

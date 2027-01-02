@@ -5,7 +5,7 @@ using UnityEngine;
 /// <summary> The in-game (rather than ui), networked component of an inventory slot. </summary>
 public class inventory_slot_networked : networked
 {
-    public const int MAX_STACK_SIZE = int.MaxValue;
+    public const int MAX_STACK_SIZE = 9999;
 
     // Public getters
     public inventory inventory => GetComponentInParent<inventory>();
